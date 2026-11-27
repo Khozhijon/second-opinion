@@ -133,6 +133,12 @@ try {
     return { ...(await axe("decide")), focusKeptOn: focused };
   });
 
+  await step("rail flags the refused piece", async () => {
+    await page.goto(base + "#/rail");
+    await page.getByText("This piece can't be tried on. Remove it or pick another.").waitFor();
+    return axe("rail with a refused piece");
+  });
+
   await step("expired photo sends the shopper back with advice", async () => {
     await page.evaluate(() => {
       const k = "second-opinion:v1";
