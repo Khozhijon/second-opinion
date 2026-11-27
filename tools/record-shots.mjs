@@ -258,7 +258,7 @@ await cp.setContent(`<html><body style="margin:0;background:transparent;width:${
     <div style="font:700 76px/1.05 'Iowan Old Style',Palatino,Georgia,serif">Second Opinion</div>
     <div style="font:400 40px/1.3 'Iowan Old Style',Palatino,Georgia,serif;margin-top:10px">Try the whole cart on. Then get a second opinion.</div>
     <div style="font:500 24px/1.4 -apple-system,system-ui,sans-serif;opacity:.85;margin-top:14px">Built on the Clothsy AI try-on API · HackTheFashion Global '26</div>
-  </div></body></html>`);
+  </div>${draft ? '<div style="position:fixed;right:16px;bottom:16px;background:#c2410c;color:#fff;font:700 15px/1 system-ui,sans-serif;letter-spacing:.04em;padding:10px 14px;border-radius:8px">DRAFT · stand-in engine · not real try-ons</div>' : ""}</body></html>`);
 await cp.screenshot({ path: join(CARDS, "0-lower.png"), omitBackground: true });
 // Transparent badge laid over sped-up waiting time.
 await cp.setContent(`<html><body style="margin:0;background:transparent"><div style="display:inline-block;margin:16px;background:rgba(29,26,23,.8);color:#fff;font:700 22px/1 system-ui,sans-serif;padding:10px 16px;border-radius:999px">Waiting sped up · timers show real seconds</div></body></html>`);
