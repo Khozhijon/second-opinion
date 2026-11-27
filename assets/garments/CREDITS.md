@@ -1,6 +1,6 @@
 # Shop product photos
 
-All photos come from Wikimedia Commons and are **CC0** or **public domain**. Prices and product names in the demo shop are made up.
+All photos come from Wikimedia Commons and are **CC0** or **public domain**. Prices and product names in the demo shop are made up. Every photo was also put on a plain white background on-device with macOS Vision subject lifting (`tools/cutout.swift`), because single garments on a plain background give the best try-ons.
 
 | File | Source | Author | Licence | Changes |
 |---|---|---|---|---|
