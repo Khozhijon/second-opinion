@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy · Second Opinion</title>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="./#/"><span>Second Opinion</span></a></header>
+  <main>
+    <section class="step" style="max-width: 46em">
+      <h1>Privacy</h1>
+      <p class="lede">Short version: your photo is used to make try-on previews and nothing else. We don't keep it, we don't sell it, and we have no accounts or tracking.</p>
+
+      <h2>What happens to your photo</h2>
+      <ul>
+        <li>Nothing is uploaded until you confirm that you're 18 or older and agree.</li>
+        <li>In your browser, the photo is re-encoded to a JPEG of at most 1600 px. That removes hidden camera data such as GPS location.</li>
+        <li>Our server passes it once to the <strong>Clothsy AI</strong> virtual try-on service (FabricVTON), which makes the try-on images. Our server does not save it.</li>
+        <li>Clothsy deletes uploaded photos automatically, at the latest <strong>35 days</strong> after upload. The photo can be used for try-ons for 24 hours.</li>
+        <li>Try-on images are hosted by Clothsy for <strong>24 hours</strong>. Anyone with an image's link can open it during that time.</li>
+        <li>Your rail, looks and decisions are kept in this browser tab only (session storage). "Start over" or closing the tab clears them.</li>
+      </ul>
+
+      <h2>Sharing with a friend</h2>
+      <p>The friend link and the reply link carry everything inside the part of the address after "#", which browsers never send to any server. Anyone you send the link to can see your looks until they expire.</p>
+
+      <h2>What our server keeps</h2>
+      <p>To share a small number of free try-ons fairly, the server counts try-ons per visitor per day, in memory, using a one-way hash of the IP address and browser name. The count resets daily and whenever the server restarts. There are no cookies, no analytics and no ads.</p>
+
+      <h2>Rules we follow</h2>
+      <ul>
+        <li>Adults only. Don't upload photos of children.</li>
+        <li>Only use photos of yourself, or of an adult who agreed.</li>
+        <li>Every try-on image is labelled as AI-generated, on screen and inside the file (Clothsy adds an IPTC "trained algorithmic media" tag).</li>
+      </ul>
+      <p class="fine">Questions: open an issue at <a href="https://github.com/Khozhijon/second-opinion">github.com/Khozhijon/second-opinion</a>.</p>
+      <p><a class="btn" href="./#/">← Back</a></p>
+    </section>
+  </main>
+</body>
+</html>
