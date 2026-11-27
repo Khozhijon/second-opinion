@@ -140,13 +140,13 @@ async function refreshHealth() {
   try {
     health = await api.health();
     if (health.engine === "demo") {
-      el.textContent = "Demo engine · not real try-ons";
+      el.innerHTML = "Demo engine<span class=long> · not real try-ons</span>";
       el.className = "engine demo";
     } else if (!health.live) {
-      el.textContent = "Live try-ons paused · samples open";
+      el.innerHTML = "Paused<span class=long> · sample looks open</span>";
       el.className = "engine paused";
     } else {
-      el.textContent = `Live · Clothsy AI · ${health.visitorRemaining} of ${health.perVisitor} try-ons left today`;
+      el.innerHTML = `Live<span class=long> · Clothsy AI</span> · ${health.visitorRemaining}/${health.perVisitor}<span class=long> try-ons left today</span>`;
       el.className = "engine live";
     }
   } catch {
@@ -452,7 +452,9 @@ function drawFit() {
     ? `Trying on ${state.rail.length} piece${state.rail.length > 1 ? "s" : ""}. Each look usually takes 10–30 seconds; they run side by side.`
     : done.length
       ? `${done.length} of ${state.rail.length} looks ready · average ${secs(avg)} s per look.`
-      : "Your looks will appear here.";
+      : looks.length
+        ? "None of the looks could be made yet. Each piece below says what to do."
+        : "Your looks will appear here.";
   $("#fit-count").textContent = `${done.length} of ${state.rail.length} ready`;
   const next = $("#to-decide");
   if (done.length) {
@@ -774,6 +776,20 @@ async function renderSamples() {
 }
 
 // ----------------------------------------------------------------- boot ----
+
+// Product images from other stores can fail to load (hotlink protection,
+// typos): show a neutral garment instead of a broken image.
+document.addEventListener(
+  "error",
+  (e) => {
+    const img = e.target;
+    if (img?.tagName === "IMG" && !img.dataset.fallback && !img.closest(".look")) {
+      img.dataset.fallback = "1";
+      img.src = "assets/garment-placeholder.svg";
+    }
+  },
+  true,
+);
 
 refreshHealth();
 render();

@@ -11,7 +11,8 @@
     .bar a { color: #fff; }
     header { display: flex; justify-content: space-between; align-items: center; padding: 18px clamp(16px, 4vw, 48px); border-bottom: 1px solid #eee; }
     .logo { font: 700 22px/1 Georgia, serif; letter-spacing: 0.08em; text-transform: uppercase; }
-    nav a { margin-left: 18px; color: #555; text-decoration: none; font-size: 14px; }
+    nav a { margin-left: 18px; color: #555; text-decoration: none; font-size: 14px; white-space: nowrap; }
+    @media (max-width: 560px) { nav { display: none; } }
     main { max-width: 1100px; margin: 0 auto; padding: 32px clamp(16px, 4vw, 48px); }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 32px; }
     .p img { width: 100%; aspect-ratio: 4 / 5; object-fit: contain; background: #f6f6f4; border-radius: 4px; padding: 16px; box-sizing: border-box; }
