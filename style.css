@@ -150,6 +150,7 @@ input[type="file"] { padding: 8px; }
 .rail-slot > div { min-width: 0; padding-right: 22px; }
 .rail-slot strong { display: block; font-size: 0.9rem; line-height: 1.25; overflow-wrap: anywhere; }
 .rail-slot small { color: var(--muted); font-size: 0.78rem; }
+.rail-slot small.warn { display: block; color: var(--skip); font-weight: 600; margin-top: 2px; }
 .rail-slot.empty { justify-content: center; border-style: dashed; box-shadow: none; background: transparent; color: var(--muted); font-family: var(--serif); }
 .x { position: absolute; top: 4px; right: 6px; border: 0; background: none; font-size: 1.3rem; cursor: pointer; color: var(--muted); width: 32px; height: 32px; }
 .shop { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px; }

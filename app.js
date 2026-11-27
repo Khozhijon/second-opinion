@@ -442,7 +442,7 @@ async function renderRail(advice, focusSel) {
         if (!r) return `<div class="rail-slot empty"><span>${i + 1}</span></div>`;
         return `<div class="rail-slot">
           <img src="${h(r.thumb)}" alt="" loading="lazy">
-          <div><strong>${h(r.title)}</strong><small>${r.source === "shop" ? "From the shop" : r.source === "url" ? "From a store link" : "Your upload"}${r.price ? " · " + money(r.price) : ""}</small></div>
+          <div><strong>${h(r.title)}</strong><small>${r.source === "shop" ? "From the shop" : r.source === "url" ? "From a store link" : "Your upload"}${r.price ? " · " + money(r.price) : ""}</small>${state.looks[r.key]?.advice?.step === "rail" ? `<small class="warn">${h(state.looks[r.key].advice.title)}. Remove it or pick another.</small>` : ""}</div>
           <button class="x" data-remove="${r.key}" aria-label="Remove ${h(r.title)}">×</button>
         </div>`;
       }).join("")}
