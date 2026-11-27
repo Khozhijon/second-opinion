@@ -125,7 +125,11 @@ export function createApp(env = process.env) {
     if (req.method === "GET" && p === "/api/shop") return sendJson(res, 200, await loadCatalog());
 
     if (req.method === "POST" && (p === "/api/photo" || p === "/api/garment")) {
-      if (p === "/api/photo" && req.headers["x-consent"] !== "adult-own-photo-agreed") throw coded("CONSENT_REQUIRED", 403);
+      // Either the shopper ticked the adult + consent box, or they chose one of
+      // the app's synthetic (AI-generated) models, which shows no real person.
+      if (p === "/api/photo" && !["adult-own-photo-agreed", "synthetic-model"].includes(req.headers["x-consent"])) {
+        throw coded("CONSENT_REQUIRED", 403);
+      }
       const type = String(req.headers["content-type"] || "").split(";")[0];
       if (!/^image\/(jpeg|png)$/.test(type)) throw coded("UNSUPPORTED_IMAGE", 400);
       const bytes = await readBody(req);

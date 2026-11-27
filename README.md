@@ -25,7 +25,7 @@ Online shoppers decide between pieces, not one item at a time, and they often as
 | Rate limits | A FIFO pacer keeps starts at or under 12 a minute, so a full rail from several visitors never hits `RATE_LIMITED`. The SDK honours `Retry-After` | `server/guard.js` |
 | Errors | Every API error code becomes plain advice with a next step ("use a full-length photo of just you", "save the image and upload it instead") | `server/advice.js` |
 | Product titles | The product name is always sent as `title` for better garment placement | `/api/tryons` |
-| Consent | No upload before an explicit adult-and-consent checkbox; `consent: true` is sent only then | photo step |
+| Consent | No upload before an explicit adult-and-consent checkbox; `consent: true` is sent only then. Or pick one of two **synthetic models** (fully AI-generated, labelled as such) to try the app without uploading yourself | photo step |
 | AI label | Every result is captioned "AI-generated try-on" and has matching alt text, as Clothsy's AI-label guide asks | all views |
 | Credit guard | `account.credits()` plus a per-visitor daily limit and a credit floor keep the free demo usable for everyone. Sample looks stay open when live try-ons pause | `server/guard.js` |
 
@@ -83,6 +83,7 @@ Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once 
 - Lead developer: Khozhijon. I led the project from idea to submission and directed an AI pair-programmer (Claude Code) that helped write the code, which I reviewed and tested.
 - Try-on images: [Clothsy AI](https://clothsyai.fabricvton.com/) by FabricVTON.
 - Shop product photos: public-domain / CC0 images, listed in [`public/assets/garments/CREDITS.md`](public/assets/garments/CREDITS.md).
+- Synthetic models: generated with FLUX.1 [schnell] (Apache-2.0); not real people. See [`public/assets/models/CREDITS.md`](public/assets/models/CREDITS.md).
 
 ## Licence
 

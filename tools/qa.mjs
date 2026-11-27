@@ -4,8 +4,8 @@
 // Prints JSON: one line per step, and a final { ok } summary.
 
 import { createRequire } from "node:module";
-import { mkdirSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 const require = createRequire("/Users/khozhi/LocationKH/package.json");
@@ -59,10 +59,14 @@ try {
   await step("photo: blocked until consent", async () => {
     await page.getByRole("link", { name: "Start with one photo" }).click();
     if (!(await page.locator("#pick").isDisabled())) throw new Error("file input enabled before consent");
-    await page.locator("#consent").check();
-    const file = personPhoto || join(resolve("public/assets/garments"), readdirSync("public/assets/garments").find((f) => f.endsWith(".jpg")));
-    await page.locator("#pick").setInputFiles(file);
-    await page.getByText("Ready. Your photo is on file").waitFor({ timeout: 20000 });
+    if (personPhoto) {
+      await page.locator("#consent").check();
+      await page.locator("#pick").setInputFiles(personPhoto);
+    } else {
+      // Synthetic model: no real person, so no consent box is needed.
+      await page.getByRole("button", { name: /Use Model A/ }).click();
+    }
+    await page.getByText(/Ready\. (Your photo|The synthetic model) is on file/).waitFor({ timeout: 20000 });
     await snap("02-photo");
   });
 
