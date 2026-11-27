@@ -66,6 +66,38 @@ function toast(msg, ms = 3200) {
   toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
 
+// Screen-reader announcement for changes that don't move focus.
+function announce(msg) {
+  const el = $("#announce");
+  if (!el) return;
+  el.textContent = "";
+  setTimeout(() => (el.textContent = msg), 50);
+}
+
+// Re-rendering replaces the DOM; put keyboard focus back on the equivalent control.
+function refocus(selector) {
+  const el = selector && $(selector);
+  if (el) el.focus({ preventScroll: true });
+}
+
+// The free API server sleeps when idle and takes up to a minute to wake.
+// Wait for it (with a visible note) before the first upload or try-on.
+async function waitForServer(statusEl) {
+  if (health) return;
+  const t0 = Date.now();
+  if (statusEl) statusEl.innerHTML = `<span class="spinner"></span> Waking the fitting room. The free server can take up to a minute…`;
+  while (Date.now() - t0 < 90_000) {
+    try {
+      health = await api.health();
+      refreshHealth();
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+  throw new ApiError({ code: "CONNECTION_ERROR", title: "The fitting room didn't wake up", fix: "Check your connection and try again in a minute. The sample looks are always open.", retry: true }, 0);
+}
+
 function adviceBox(a) {
   if (!a) return "";
   return `<div class="advice" role="alert"><strong>${h(a.title)}</strong><span>${h(a.fix)}</span></div>`;
@@ -91,8 +123,12 @@ function route() {
   return { path, params: new URLSearchParams(query) };
 }
 
+const TITLES = { "/photo": "Your photo", "/rail": "Build your rail", "/fit": "Fitting room", "/decide": "Compare & decide", "/samples": "Sample looks" };
+
 async function render() {
   const { path, params } = route();
+  const t = TITLES[path] || (path.startsWith("/friend/") ? "Your second opinion" : path.startsWith("/reply/") ? "Votes from a friend" : "");
+  document.title = t ? `${t} · Second Opinion` : "Second Opinion: try the whole cart on, then ask a friend";
   stopFittingLoop();
   renderSteps(path);
   const v = view();
@@ -222,7 +258,7 @@ function renderPhoto(advice) {
         <div class="models">
           <p><strong>No photo handy?</strong> Try it with a synthetic model. These are AI-generated people, not real ones.</p>
           <div class="model-row">
-            ${MODELS.map((m) => `<button class="model ${p?.model === m.id ? "on" : ""}" data-model="${m.id}" aria-label="Use ${h(m.label)} (synthetic, AI-generated)"><img src="${m.src}" alt=""><span>${h(m.label)}</span></button>`).join("")}
+            ${MODELS.map((m) => `<button class="model ${p?.model === m.id ? "on" : ""}" data-model="${m.id}" aria-pressed="${p?.model === m.id}" aria-label="Use ${h(m.label)} (synthetic, AI-generated)"><img src="${m.src}" alt=""><span>${h(m.label)}</span></button>`).join("")}
           </div>
         </div>
       </div>
@@ -232,7 +268,7 @@ function renderPhoto(advice) {
     </div>
     <div class="step-foot">
       <a class="btn ghost" href="#/">Back</a>
-      <a class="btn primary ${p?.imageId && !photoExpired() ? "" : "disabled"}" href="#/rail" id="next" ${p?.imageId ? "" : 'aria-disabled="true"'}>Build your rail →</a>
+      <a class="btn primary ${p?.imageId && !photoExpired() ? "" : "disabled"}" href="#/rail" id="next" ${p?.imageId && !photoExpired() ? "" : 'aria-disabled="true"'}>Build your rail →</a>
     </div>
   </section>`;
 
@@ -241,13 +277,19 @@ function renderPhoto(advice) {
     if (!state.consent) state.photo = null;
     save();
     renderPhoto();
+    refocus("#consent");
   });
   for (const id of ["pick", "snap"]) $(`#${id}`)?.addEventListener("change", (e) => usePhoto(e.target.files?.[0]));
   $$("[data-model]").forEach((b) =>
     b.addEventListener("click", async () => {
       const m = MODELS.find((x) => x.id === b.dataset.model);
-      const blob = await fetch(m.src).then((r) => r.blob());
-      usePhoto(new File([blob], `${m.id}.jpg`, { type: "image/jpeg" }), m.id);
+      try {
+        const res = await fetch(m.src);
+        if (!res.ok) throw new Error();
+        await usePhoto(new File([await res.blob()], `${m.id}.jpg`, { type: "image/jpeg" }), m.id);
+      } catch {
+        $("#photo-status").innerHTML = adviceBox({ title: "The synthetic model didn't load", fix: "Check your connection and try again." });
+      }
     }),
   );
   if (photoExpired()) $("#photo-status").innerHTML = adviceBox({ title: "Your photo has expired", fix: "Photos are kept for 24 hours. Choose it again to continue." });
@@ -259,6 +301,7 @@ async function usePhoto(file, model) {
   status.innerHTML = `<span class="spinner"></span> Preparing the photo…`;
   try {
     const img = await prepareImage(file);
+    await waitForServer(status);
     $(".portrait").classList.remove("empty");
     $(".portrait").innerHTML = `<img src="${img.preview}" alt="${model ? "Synthetic model" : "Your photo"}">`;
     status.innerHTML = `<span class="spinner"></span> Uploading once to the fitting room…`;
@@ -270,6 +313,8 @@ async function usePhoto(file, model) {
     state.votes = [];
     save();
     renderPhoto();
+    refocus(model ? `[data-model="${model}"]` : "#next");
+    announce(`${model ? "Synthetic model" : "Photo"} ready. Next: build your rail.`);
     $("#photo-status").innerHTML =
       `<span class="ok">✓ Ready. ${model ? "The synthetic model is" : "Your photo is"} on file for 24 hours.</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
   } catch (e) {
@@ -280,7 +325,13 @@ async function usePhoto(file, model) {
 // ----------------------------------------------------------------- rail ----
 
 async function loadShop() {
-  if (!shop) shop = await api.shop().catch(() => ({ items: [] }));
+  if (!shop) {
+    try {
+      shop = await api.shop();
+    } catch {
+      return { items: [], offline: true };
+    }
+  }
   return shop;
 }
 
@@ -294,8 +345,9 @@ function startFromParams(params) {
   go(state.photo?.imageId && !photoExpired() ? "/rail" : "/photo");
 }
 
-async function renderRail(advice) {
+async function renderRail(advice, focusSel) {
   const cat = await loadShop();
+  if (cat.offline && !advice) advice = { title: "The shop didn't load", fix: "The fitting room may be waking up. Reload in a moment, or add a product from any store below." };
   const inRail = new Set(state.rail.filter((r) => r.shopId).map((r) => r.shopId));
   const full = state.rail.length >= MAX_RAIL;
   view().innerHTML = `
@@ -358,7 +410,8 @@ async function renderRail(advice) {
       delete state.looks[key];
       delete state.decisions[key];
       save();
-      renderRail();
+      announce(`Removed. ${state.rail.length} of ${MAX_RAIL} on your rail.`);
+      renderRail(undefined, state.rail.length ? "[data-remove]" : "[data-shop]");
     }),
   );
   $$("[data-shop]").forEach((b) =>
@@ -368,7 +421,8 @@ async function renderRail(advice) {
       if (existing) state.rail = state.rail.filter((r) => r !== existing);
       else if (state.rail.length < MAX_RAIL) state.rail.push({ key: rid(), source: "shop", shopId: it.id, title: it.title, thumb: it.image, price: it.price });
       save();
-      renderRail();
+      announce(`${it.title} ${existing ? "removed from" : "added to"} your rail. ${state.rail.length} of ${MAX_RAIL}.`);
+      renderRail(undefined, `[data-shop="${it.id}"]`);
     }),
   );
   $("#by-url").addEventListener("submit", (e) => {
@@ -378,7 +432,8 @@ async function renderRail(advice) {
     if (!/^https:\/\//i.test(url)) return renderRail({ title: "That link won't work", fix: "The link must start with https://" });
     state.rail.push({ key: rid(), source: "url", url, title: String(f.get("title")).trim(), thumb: url });
     save();
-    renderRail();
+    announce(`Added. ${state.rail.length} of ${MAX_RAIL} on your rail.`);
+    renderRail(undefined, "#by-url input[name=url]");
   });
   $("#by-file").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -388,14 +443,17 @@ async function renderRail(advice) {
     btn.textContent = "Uploading…";
     try {
       const img = await prepareImage(f.get("file"));
+      await waitForServer();
       const up = await api.uploadGarment(img.blob);
       state.rail.push({ key: rid(), source: "upload", imageId: up.imageId, title: String(f.get("title")).trim(), thumb: img.preview });
       save();
-      renderRail();
+      announce(`Added. ${state.rail.length} of ${MAX_RAIL} on your rail.`);
+      renderRail(undefined, "#by-file input[name=file]");
     } catch (err) {
       renderRail(err instanceof ApiError ? err.advice : { title: "That photo didn't work", fix: err.message });
     }
   });
+  refocus(focusSel);
 }
 
 // -------------------------------------------------------- fitting room ----
@@ -452,7 +510,8 @@ function drawFit() {
         body = `<div class="look placeholder working"><img src="${h(r.thumb)}" alt="" class="ghost-garment"><div class="shimmer"></div></div>
           <p class="time"><span class="spinner"></span> ${label} <span data-timer="${r.key}">${l.startedAt ? secs(Date.now() - l.startedAt) : "0.0"}</span> s</p>`;
       }
-      return `<article class="fit-card" data-key="${r.key}"><header><img src="${h(r.thumb)}" alt=""><div><strong>${h(r.title)}</strong>${r.price ? `<small>${money(r.price)}</small>` : ""}</div></header>${body}</article>`;
+      const busy = !["success", "failed", "error"].includes(l.status);
+      return `<article class="fit-card" data-key="${r.key}" aria-busy="${busy}" aria-label="${h(r.title)}"><header><img src="${h(r.thumb)}" alt=""><div><strong>${h(r.title)}</strong>${r.price ? `<small>${money(r.price)}</small>` : ""}</div></header>${body}</article>`;
     })
     .join("");
   $$("[data-retry]").forEach((b) =>
@@ -460,6 +519,7 @@ function drawFit() {
       const r = state.rail.find((x) => x.key === b.dataset.retry);
       const prev = state.looks[r.key];
       startLook(r, (prev?.attempt || 0) + 1);
+      announce(`Trying the ${r.title} on again.`);
     }),
   );
   const looks = state.rail.map((r) => state.looks[r.key]).filter(Boolean);
@@ -500,6 +560,7 @@ async function startLook(r, attempt = 0) {
   }, 2500);
   for (let tries = 0; ; tries++) {
     try {
+      await waitForServer();
       const t = await api.startTryOn({ personImageId: state.photo.imageId, garment, title: r.title, clientKey });
       Object.assign(look, { status: "pending", id: t.id, queuedMs: t.queuedMs });
       break;
@@ -551,6 +612,7 @@ async function pollAll() {
     drawFit();
     const allDone = state.rail.every((r) => ["success", "failed", "error"].includes(state.looks[r.key]?.status));
     if (allDone && state.rail.some((r) => state.looks[r.key]?.status === "success")) toast("Your looks are ready. Compare them side by side.");
+    else if (allDone) announce("None of the looks could be made. Each piece says what to do.");
   }
 }
 
@@ -602,7 +664,7 @@ function renderDecide() {
           <img class="after" src="${h(absoluteUrl(l.resultUrl))}" alt="AI-generated try-on of you wearing the ${h(r.title)}">
           <div class="handle" aria-hidden="true"></div>
           <span class="tag-l">Before</span><span class="tag-r">After · AI</span>
-          <input type="range" min="0" max="100" value="50" id="slider" aria-label="Before and after comparison">
+          <input type="range" min="0" max="100" value="50" id="slider" aria-label="Before and after comparison" aria-valuetext="50% after">
         </div>
         <p class="caption">AI-generated try-on of the <strong>${h(r.title)}</strong> · made in ${secs(l.ms)} s · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
         <div class="verdict" role="group" aria-label="Your decision for ${h(r.title)}">
@@ -611,16 +673,16 @@ function renderDecide() {
         ${tally.up + tally.down ? `<p class="votes"><strong>Friends:</strong> 👍 ${tally.up} · 👎 ${tally.down}${Object.keys(tally.tags).length ? " · " + Object.entries(tally.tags).map(([t, n]) => `${h(t)} ×${n}`).join(", ") : ""}</p>` : ""}
       </div>
       <aside class="side">
-        <div class="thumbs" role="list">
+        <ul class="thumbs" aria-label="Your looks">
           ${ready.map((x) => {
             const d = state.decisions[x.key];
             const t = voteTally(x.key);
-            return `<button role="listitem" class="thumb ${x.key === current ? "on" : ""}" data-look="${x.key}">
+            return `<li><button class="thumb ${x.key === current ? "on" : ""}" data-look="${x.key}" ${x.key === current ? 'aria-current="true"' : ""}>
               <img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="">
               <span><strong>${h(x.title)}</strong><small>${d ? { keep: "✓ Keep", maybe: "? Maybe", skip: "✕ Skip" }[d] : "Undecided"}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}</small></span>
-            </button>`;
+            </button></li>`;
           }).join("")}
-        </div>
+        </ul>
         <div class="card ask">
           <h2>Ask a friend</h2>
           <p>Send a private link with these ${ready.length} looks. Your friend votes and sends a link back. Nothing is stored on our server.</p>
@@ -641,16 +703,29 @@ function renderDecide() {
   </section>`;
 
   const cmp = $("#compare");
-  $("#slider").addEventListener("input", (e) => cmp.style.setProperty("--pos", `${e.target.value}%`));
-  $$("[data-look]").forEach((b) => b.addEventListener("click", () => { current = b.dataset.look; renderDecide(); }));
+  $("#slider").addEventListener("input", (e) => {
+    cmp.style.setProperty("--pos", `${e.target.value}%`);
+    e.target.setAttribute("aria-valuetext", `${e.target.value}% after`);
+  });
+  $$("[data-look]").forEach((b) =>
+    b.addEventListener("click", () => {
+      current = b.dataset.look;
+      renderDecide();
+      refocus(`[data-look="${current}"]`);
+    }),
+  );
   $$("[data-decide]").forEach((b) =>
     b.addEventListener("click", () => {
       state.decisions[r.key] = state.decisions[r.key] === b.dataset.decide ? undefined : b.dataset.decide;
       save();
       // Move on to the next undecided look.
       const next = ready.find((x) => !state.decisions[x.key]);
-      if (state.decisions[r.key] && next) current = next.key;
+      const d = state.decisions[r.key];
+      if (d && next) current = next.key;
       renderDecide();
+      const nowTitle = ready.find((x) => x.key === current).title;
+      announce(d ? `${r.title}: ${d}.${next ? ` Now showing ${nowTitle}.` : " Every look is decided."}` : `${r.title}: undecided.`);
+      refocus(current === r.key ? `[data-decide="${b.dataset.decide}"]` : "#slider");
     }),
   );
   $("#name").addEventListener("change", (e) => { state.name = e.target.value.trim(); save(); });
@@ -808,6 +883,21 @@ document.addEventListener(
   },
   true,
 );
+
+// Links styled as disabled must not navigate by keyboard either.
+document.addEventListener(
+  "click",
+  (e) => {
+    const a = e.target.closest?.('a[aria-disabled="true"], a.disabled');
+    if (a) e.preventDefault();
+  },
+  true,
+);
+window.addEventListener("offline", () => toast("You're offline. Looks in progress will continue when you reconnect.", 5000));
+window.addEventListener("online", () => {
+  toast("Back online.");
+  refreshHealth();
+});
 
 refreshHealth();
 render();

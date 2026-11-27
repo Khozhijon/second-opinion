@@ -112,9 +112,9 @@ try {
     await page.locator("#slider").fill("25");
     const pos = await page.locator("#compare").evaluate((el) => el.style.getPropertyValue("--pos"));
     if (pos !== "25%") throw new Error(`slider did not move: ${pos}`);
-    await page.getByRole("button", { name: "Keep" }).click();
-    await page.getByRole("button", { name: "Skip" }).click();
-    await page.getByRole("button", { name: "Keep" }).click();
+    await page.getByRole("button", { name: "Keep", exact: true }).click();
+    await page.getByRole("button", { name: "Skip", exact: true }).click();
+    await page.getByRole("button", { name: "Keep", exact: true }).click();
     await snap("06-decide");
     return { summary: (await page.locator(".summary").innerText()).replace(/\s+/g, " ") };
   });

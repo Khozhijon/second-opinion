@@ -60,7 +60,30 @@ CLOTHSY_API_KEY=clothsy_live_... npm start
 ```bash
 npm test                      # server, guard, error mapping (node:test)
 npm run dev & npm run qa      # whole shopper + friend flow in headless Chromium
+npm run qa:errors             # every error state + axe-core WCAG 2.1 AA scan of each view
 ```
+
+The demo engine can show every error on purpose: a piece whose title contains "reject" is refused, and one whose title contains "fail" fails mid-way (its credit comes back).
+
+## Accessibility
+
+- Every view passes an automated axe-core WCAG 2.1 A/AA scan with zero violations (`npm run qa:errors`), including the error states.
+- Keyboard first: skip link, visible focus, focus moves to the new view on every step and stays on the control you used when a list redraws.
+- A polite live region announces what changed ("Linen shirt added to your rail. 2 of 4."), and the fitting room marks looks in progress with `aria-busy`.
+- The before/after slider is a real range input with a spoken value; toggles use `aria-pressed`; disabled links can't be followed by keyboard either.
+- Each view sets its own page title. Motion stops under `prefers-reduced-motion`, and selected states stay visible in Windows high-contrast mode.
+
+## When things go wrong
+
+| Situation | What the shopper sees |
+|---|---|
+| Any Clothsy error code | A plain title, the fix, and a button to the step that fixes it (`server/advice.js`) |
+| A look fails mid-way | "That look didn't finish", the credit is returned, and "Try again" starts a fresh attempt |
+| Free server asleep | "Waking the fitting room…" while the browser waits up to 90 s, instead of an error |
+| Offline | A notice; looks in progress carry on when the connection returns |
+| Photo older than 24 h | Sent back to the photo step with the rail kept |
+| Daily limit or low credits | The reason, and a link to the always-open sample looks |
+| Broken share or reply link | A clear "this link doesn't work" page |
 
 ## Add it to a store
 
@@ -84,6 +107,7 @@ Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once 
 - Try-on images: [Clothsy AI](https://clothsyai.fabricvton.com/) by FabricVTON.
 - Shop product photos: public-domain / CC0 images, listed in [`public/assets/garments/CREDITS.md`](public/assets/garments/CREDITS.md).
 - Synthetic models: generated with FLUX.1 [schnell] (Apache-2.0); not real people. See [`public/assets/models/CREDITS.md`](public/assets/models/CREDITS.md).
+- Accessibility checks: [axe-core](https://github.com/dequelabs/axe-core) (MPL-2.0), dev only.
 
 ## Licence
 

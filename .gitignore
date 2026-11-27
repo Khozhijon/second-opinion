@@ -8,3 +8,5 @@ qa-out/
 qa-test.log
 qa-run.log
 qa-run-m.log
+qa-err.log
+rec.log
