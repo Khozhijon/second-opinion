@@ -2,7 +2,8 @@
 // server on the demo engine (default http://localhost:5190).
 // The demo engine rejects a piece whose title contains "reject" and fails a
 // look whose title contains "fail", so every error path can be shown on purpose.
-// Usage: node tools/qa-errors.mjs [baseUrl] [--shots=dir]
+// Usage: node tools/qa-errors.mjs [baseUrl] [--shots=dir] [--mobile]
+// --mobile runs everything again in a 390×844 touch phone viewport.
 // Prints JSON: one line per step, and a final { ok } summary.
 
 import { createRequire } from "node:module";
@@ -18,6 +19,7 @@ const axeSource = readFileSync(appRequire.resolve("axe-core/axe.min.js"), "utf8"
 const args = process.argv.slice(2);
 const base = (args.find((a) => /^https?:/.test(a)) || "http://localhost:5190/").replace(/\/?$/, "/");
 const shots = args.find((a) => a.startsWith("--shots="))?.slice(8);
+const mobile = args.includes("--mobile");
 if (shots) mkdirSync(shots, { recursive: true });
 
 const results = [];
@@ -34,7 +36,9 @@ const step = async (name, fn) => {
 };
 
 const browser = await chromium.launch({ headless: true });
-const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+const ctx = await browser.newContext(mobile
+  ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+  : { viewport: { width: 1366, height: 900 } });
 const page = await ctx.newPage();
 const snap = async (name) => shots && page.screenshot({ path: join(shots, `${name}.png`) });
 
@@ -179,5 +183,5 @@ try {
   });
 } finally {
   await browser.close();
-  console.log(JSON.stringify({ ok: results.every((r) => r.ok), steps: results.length, failed: results.filter((r) => !r.ok).map((r) => r.step) }));
+  console.log(JSON.stringify({ viewport: mobile ? "phone" : "desktop", ok: results.every((r) => r.ok), steps: results.length, failed: results.filter((r) => !r.ok).map((r) => r.step) }));
 }

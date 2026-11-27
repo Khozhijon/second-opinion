@@ -61,13 +61,14 @@ CLOTHSY_API_KEY=clothsy_live_... npm start
 npm test                      # server, guard, error mapping (node:test)
 npm run dev & npm run qa      # whole shopper + friend flow in headless Chromium
 npm run qa:errors             # every error state + axe-core WCAG 2.1 AA scan of each view
+npm run qa:errors -- --mobile # the same on a 390×844 touch phone
 ```
 
 The demo engine can show every error on purpose: a piece whose title contains "reject" is refused, and one whose title contains "fail" fails mid-way (its credit comes back).
 
 ## Accessibility
 
-- Every view passes an automated axe-core WCAG 2.1 A/AA scan with zero violations (`npm run qa:errors`), including the error states.
+- Every view passes an automated axe-core WCAG 2.1 A/AA scan with zero violations on desktop and on a phone (`npm run qa:errors`), including the error states.
 - Keyboard first: skip link, visible focus, focus moves to the new view on every step and stays on the control you used when a list redraws.
 - A polite live region announces what changed ("Linen shirt added to your rail. 2 of 4."), and the fitting room marks looks in progress with `aria-busy`.
 - The before/after slider is a real range input with a spoken value; toggles use `aria-pressed`; disabled links can't be followed by keyboard either.

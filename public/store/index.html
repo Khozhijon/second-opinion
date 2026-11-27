@@ -22,6 +22,7 @@
     .cart { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0; background: #222; color: #fff; font: 600 15px system-ui, sans-serif; cursor: pointer; }
     .code { margin-top: 48px; background: #f6f6f4; border-radius: 8px; padding: 20px; font-size: 14px; }
     .code pre { overflow: auto; background: #fff; padding: 12px; border-radius: 6px; border: 1px solid #eee; }
+    .code pre:focus-visible { outline: 3px solid #1f1a17; outline-offset: 2px; }
   </style>
 </head>
 <body>
@@ -32,7 +33,7 @@
     <section class="code">
       <h2 style="font-family: Georgia, serif">Add it to your store</h2>
       <p>One script tag, then a placeholder next to "Add to cart". No API key on the page, no tracking.</p>
-      <pre><code>&lt;script src="https://khozhijon.github.io/second-opinion/embed.js" defer&gt;&lt;/script&gt;
+      <pre tabindex="0" role="region" aria-label="Embed code (scrolls sideways on small screens)"><code>&lt;script src="https://khozhijon.github.io/second-opinion/embed.js" defer&gt;&lt;/script&gt;
 
 &lt;div data-second-opinion
      data-image="https://cdn.your-store.com/linen-shirt.jpg"
