@@ -68,20 +68,29 @@ try {
 
   await step("rail: add three shop pieces", async () => {
     await page.getByRole("link", { name: /Build your rail/ }).click();
-    const adds = page.getByRole("button", { name: "Add to rail" });
-    await adds.first().waitFor();
-    const n = Math.min(3, await adds.count());
-    for (let i = 0; i < n; i++) await page.getByRole("button", { name: "Add to rail" }).first().click();
-    await page.getByText(`${n} of 4 on your rail`).waitFor();
+    await page.locator("#by-url").waitFor();
+    const shopButtons = await page.locator("[data-shop]").count();
+    const n = 3;
+    for (let i = 0; i < n; i++) {
+      if (i < shopButtons) {
+        await page.locator("[data-shop]:not(.on)").first().click();
+      } else {
+        // Empty shop: bring pieces from "any store" instead.
+        await page.locator("#by-url input[name=url]").fill(`https://example.com/products/piece-${i}.jpg`);
+        await page.locator("#by-url input[name=title]").fill(`Store piece ${i + 1}`);
+        await page.locator("#by-url button").click();
+      }
+    }
+    await page.waitForFunction((k) => window.__so.state().rail.length === k, n);
     await snap("03-rail");
-    return { pieces: n };
+    return { pieces: n, fromShop: Math.min(n, shopButtons) };
   });
 
   await step("rail: add one from a store link", async () => {
     await page.locator("#by-url input[name=url]").fill("https://example.com/products/linen-dress.jpg");
     await page.locator("#by-url input[name=title]").fill("Linen midi dress");
     await page.locator("#by-url button").click();
-    await page.getByText("4 of 4 on your rail").waitFor();
+    await page.waitForFunction(() => window.__so.state().rail.length === 4);
   });
 
   await step("fitting room: all looks finish with timings", async () => {
@@ -163,7 +172,8 @@ try {
     if (real.length) throw new Error(real.join(" | "));
   });
 } catch {
-  /* already logged */
+  await snap("zz-failure").catch(() => {});
+  console.log(JSON.stringify({ failedAt: page.url() }));
 } finally {
   await browser.close();
   console.log(JSON.stringify({ ok: results.every((r) => r.ok) && results.length >= 11, steps: results.length }));

@@ -6,3 +6,5 @@ public/assets/private/
 .DS_Store
 qa-out/
 qa-test.log
+qa-run.log
+qa-run-m.log

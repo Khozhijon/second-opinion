@@ -231,9 +231,12 @@ input[type="file"] { padding: 8px; }
   .steps .on .l { display: inline; }
 }
 @media (max-width: 560px) {
-  .topbar { flex-wrap: wrap; gap: 8px; }
+  .topbar { flex-wrap: wrap; gap: 6px 8px; padding-top: 8px; padding-bottom: 8px; }
+  .brand { font-size: 1.05rem; }
   .steps { order: 3; width: 100%; justify-content: space-between; margin: 0; }
+  .steps > * { padding: 4px 8px; }
   .engine { margin-left: auto; }
+  .engine .long { display: none; }
   .rail-slot { min-height: 72px; }
   .step-foot.sticky { border-radius: 20px; }
   .step-foot.sticky .count { display: none; }
