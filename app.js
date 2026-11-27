@@ -8,6 +8,11 @@ const MAX_RAIL = 4;
 const POLL_MS = 2500;
 const GIVE_UP_MS = 4 * 60_000;
 const KEY = "second-opinion:v1";
+// Fully synthetic people (AI-generated with FLUX.1 [schnell]); see assets/models/CREDITS.md.
+const MODELS = [
+  { id: "model-a", label: "Model A", src: "assets/models/model-a.jpg" },
+  { id: "model-b", label: "Model B", src: "assets/models/model-b.jpg" },
+];
 
 const blank = () => ({
   consent: false,
@@ -206,7 +211,7 @@ function renderPhoto(advice) {
         <div class="pickers">
           <label class="btn primary file ${state.consent ? "" : "disabled"}">
             <input type="file" accept="image/jpeg,image/png,image/webp,image/heic" id="pick" ${state.consent ? "" : "disabled"}>
-            ${p ? "Choose a different photo" : "Choose a photo"}
+            ${p && !p.model ? "Choose a different photo" : "Choose your photo"}
           </label>
           <label class="btn ghost file only-touch ${state.consent ? "" : "disabled"}">
             <input type="file" accept="image/*" capture="user" id="snap" ${state.consent ? "" : "disabled"}>
@@ -214,9 +219,15 @@ function renderPhoto(advice) {
           </label>
         </div>
         <div id="photo-status" class="status" aria-live="polite"></div>
+        <div class="models">
+          <p><strong>No photo handy?</strong> Try it with a synthetic model. These are AI-generated people, not real ones.</p>
+          <div class="model-row">
+            ${MODELS.map((m) => `<button class="model ${p?.model === m.id ? "on" : ""}" data-model="${m.id}" aria-label="Use ${h(m.label)} (synthetic, AI-generated)"><img src="${m.src}" alt=""><span>${h(m.label)}</span></button>`).join("")}
+          </div>
+        </div>
       </div>
       <figure class="card portrait ${p ? "" : "empty"}">
-        ${p ? `<img src="${p.preview}" alt="Your photo">` : `<div class="silhouette" aria-hidden="true"></div><figcaption>Full length · facing the camera · plain background · good light</figcaption>`}
+        ${p ? `<img src="${p.preview}" alt="${p.model ? "Synthetic model (AI-generated)" : "Your photo"}">${p.model ? `<figcaption class="synthetic">Synthetic model · not a real person</figcaption>` : ""}` : `<div class="silhouette" aria-hidden="true"></div><figcaption>Full length · facing the camera · plain background · good light</figcaption>`}
       </figure>
     </div>
     <div class="step-foot">
@@ -232,20 +243,27 @@ function renderPhoto(advice) {
     renderPhoto();
   });
   for (const id of ["pick", "snap"]) $(`#${id}`)?.addEventListener("change", (e) => usePhoto(e.target.files?.[0]));
+  $$("[data-model]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const m = MODELS.find((x) => x.id === b.dataset.model);
+      const blob = await fetch(m.src).then((r) => r.blob());
+      usePhoto(new File([blob], `${m.id}.jpg`, { type: "image/jpeg" }), m.id);
+    }),
+  );
   if (photoExpired()) $("#photo-status").innerHTML = adviceBox({ title: "Your photo has expired", fix: "Photos are kept for 24 hours. Choose it again to continue." });
 }
 
-async function usePhoto(file) {
+async function usePhoto(file, model) {
   if (!file) return;
   const status = $("#photo-status");
-  status.innerHTML = `<span class="spinner"></span> Preparing your photo…`;
+  status.innerHTML = `<span class="spinner"></span> Preparing the photo…`;
   try {
     const img = await prepareImage(file);
     $(".portrait").classList.remove("empty");
-    $(".portrait").innerHTML = `<img src="${img.preview}" alt="Your photo">`;
+    $(".portrait").innerHTML = `<img src="${img.preview}" alt="${model ? "Synthetic model" : "Your photo"}">`;
     status.innerHTML = `<span class="spinner"></span> Uploading once to the fitting room…`;
-    const up = await api.uploadPhoto(img.blob);
-    state.photo = { preview: img.preview, imageId: up.imageId, expiresAt: up.expiresAt, nonce: rid(6) };
+    const up = await api.uploadPhoto(img.blob, model ? "synthetic-model" : "adult-own-photo-agreed");
+    state.photo = { preview: img.preview, imageId: up.imageId, expiresAt: up.expiresAt, nonce: rid(6), model: model || null };
     // A new photo means new looks.
     state.looks = {};
     state.decisions = {};
@@ -253,7 +271,7 @@ async function usePhoto(file) {
     save();
     renderPhoto();
     $("#photo-status").innerHTML =
-      `<span class="ok">✓ Ready. Your photo is on file for 24 hours.</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
+      `<span class="ok">✓ Ready. ${model ? "The synthetic model is" : "Your photo is"} on file for 24 hours.</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
   } catch (e) {
     status.innerHTML = adviceBox(e instanceof ApiError ? e.advice : { title: "That photo didn't work", fix: e.message });
   }

@@ -132,6 +132,16 @@ input[type="file"] { padding: 8px; }
 .portrait.empty { padding: 24px; text-align: center; color: var(--muted); font-size: 0.85rem; gap: 12px; align-content: center; }
 .silhouette { width: 90px; height: 190px; margin: 0 auto; border-radius: 45px 45px 20px 20px; background: linear-gradient(#e9e0d4, #ddd1c2); -webkit-mask: radial-gradient(circle at 50% 22px, #000 21px, transparent 22px) top / 100% 44px no-repeat, linear-gradient(#000, #000) bottom / 100% 140px no-repeat; mask: radial-gradient(circle at 50% 22px, #000 21px, transparent 22px) top / 100% 44px no-repeat, linear-gradient(#000, #000) bottom / 100% 140px no-repeat; }
 
+/* synthetic models */
+.models { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.models p { font-size: 0.9rem; color: var(--muted); }
+.model-row { display: flex; gap: 10px; }
+.model { display: grid; gap: 4px; justify-items: center; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; font: 600 0.8rem var(--sans); color: var(--ink); }
+.model img { width: 64px; height: 96px; object-fit: cover; border-radius: 8px; }
+.model.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.portrait { position: relative; }
+.portrait .synthetic { position: absolute; left: 10px; bottom: 10px; font-size: 0.72rem; color: #fff; background: rgba(29, 26, 23, 0.65); padding: 4px 10px; border-radius: 999px; }
+
 /* ---------- rail ---------- */
 .rail { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .rail-slot { position: relative; display: flex; gap: 12px; align-items: center; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; min-height: 84px; box-shadow: var(--shadow); }
