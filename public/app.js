@@ -8,6 +8,7 @@ const MAX_RAIL = 4;
 const POLL_MS = 2500;
 const GIVE_UP_MS = 4 * 60_000;
 const KEY = "second-opinion:v1";
+const KEEP_MS = 24 * 3600e3; // how long a session stays in this browser
 // Fully synthetic people (AI-generated with FLUX.1 [schnell]); see assets/models/CREDITS.md.
 const MODELS = [
   { id: "model-a", label: "Model A", src: "assets/models/model-a.jpg" },
@@ -28,20 +29,42 @@ let state = load();
 let health = null;
 let shop = null;
 
+// The session lives in this browser for up to 24 hours (as long as the photo
+// can be used), so a friend's reply link opened in a new tab or from a chat app
+// still lands next to the looks. "Start over" clears it at once.
 function load() {
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      const s = JSON.parse(store.getItem(KEY));
+      if (s && typeof s === "object" && (!s.savedAt || Date.now() - s.savedAt < KEEP_MS)) return { ...blank(), ...s };
+    } catch {
+      /* ignore */
+    }
+  }
   try {
-    const s = JSON.parse(sessionStorage.getItem(KEY));
-    if (s && typeof s === "object") return { ...blank(), ...s };
+    localStorage.removeItem(KEY);
   } catch {
     /* ignore */
   }
   return blank();
 }
 function save() {
-  try {
-    sessionStorage.setItem(KEY, JSON.stringify(state));
-  } catch {
-    /* storage full: keep going in memory */
+  const json = JSON.stringify({ ...state, savedAt: Date.now() });
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      store.setItem(KEY, json);
+    } catch {
+      /* storage full or blocked: keep going in memory */
+    }
+  }
+}
+function forget() {
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      store.removeItem(KEY);
+    } catch {
+      /* ignore */
+    }
   }
 }
 function photoExpired() {
@@ -98,6 +121,41 @@ async function waitForServer(statusEl) {
   throw new ApiError({ code: "CONNECTION_ERROR", title: "The fitting room didn't wake up", fix: "Check your connection and try again in a minute. The sample looks are always open.", retry: true }, 0);
 }
 
+// Images in share and reply links must come from the try-on API or this app's
+// own server, so a crafted link can't put other pictures under our name.
+const RESULT_HOSTS = [/(^|\.)fabricvton\.com$/];
+function safeImg(u) {
+  try {
+    const url = new URL(u);
+    const own = new URL(absoluteUrl("/"));
+    if (url.protocol !== "https:" && url.origin !== own.origin) return null;
+    if (url.origin === own.origin || RESULT_HOSTS.some((re) => re.test(url.hostname))) return url.href;
+  } catch {
+    /* not a URL */
+  }
+  return null;
+}
+
+// A share link the person can always copy, whatever the browser supports.
+function linkBox(el, label, url, how, msgs) {
+  el.innerHTML = `<div class="linkbox"><label>${h(label)} <input readonly value="${h(url)}"></label>
+    <button class="btn small" data-copy>Copy link</button></div>
+    <p class="fine" role="status">${h(msgs[how] || msgs.manual)}</p>`;
+  const input = $("input", el);
+  input.addEventListener("focus", () => input.select());
+  $("[data-copy]", el).addEventListener("click", async (e) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      e.target.textContent = "Copied ✓";
+      announce("Link copied.");
+    } catch {
+      input.focus();
+      input.select();
+      e.target.textContent = "Press Ctrl/⌘ C";
+    }
+  });
+}
+
 function adviceBox(a) {
   if (!a) return "";
   return `<div class="advice" role="alert"><strong>${h(a.title)}</strong><span>${h(a.fix)}</span></div>`;
@@ -114,7 +172,7 @@ const STEPS = [
   ["/photo", "Photo"],
   ["/rail", "Rail"],
   ["/fit", "Fitting room"],
-  ["/decide", "Decide"],
+  ["/decide", "Decide & ask"],
 ];
 
 function route() {
@@ -133,6 +191,7 @@ async function render() {
   renderSteps(path);
   const v = view();
   v.className = "";
+  document.body.classList.toggle("guest", /^\/(friend|reply)\//.test(path));
   if (path.startsWith("/friend/")) return renderFriend(path.slice(8));
   if (path.startsWith("/reply/")) return renderReply(path.slice(7));
   switch (path) {
@@ -199,7 +258,21 @@ async function refreshHealth() {
 
 // ----------------------------------------------------------------- home ----
 
-function renderHome() {
+// Sample looks (real Clothsy results, kept in the repo) once they exist.
+let samplesP = null;
+const samples = () => (samplesP ??= fetch("samples/samples.json").then((r) => r.json()).then((d) => d.items || []).catch(() => []));
+
+async function renderHome() {
+  const items = await samples();
+  const s0 = items[0];
+  const art = s0
+    ? `<figure class="hero-look"><img src="${h(s0.result)}" alt="AI-generated try-on: ${h(s0.title)}"><figcaption>AI-generated try-on · ${h(s0.title)} · ready in ${h(s0.seconds)} s</figcaption></figure>`
+    : `<figure class="hero-look"><img src="${MODELS[0].src}" alt="Synthetic model, a fully AI-generated person"><figcaption>Synthetic model · not a real person</figcaption></figure>`;
+  const RAIL = [
+    ["knit-cardigan", "Keep", "keep", "👍2"],
+    ["denim-jacket", "Maybe", "maybe", "👍1 👎1"],
+    ["long-sleeve-tee", "Skip", "skip", "👎2"],
+  ];
   view().innerHTML = `
   <section class="hero">
     <div class="hero-copy">
@@ -208,10 +281,18 @@ function renderHome() {
       <p class="lede">Most clothes that go back go back because they didn't look right. Add one photo, put up to four pieces on your rail, see every look side by side, and ask a friend before you pay.</p>
       <div class="cta-row">
         <a class="btn primary" href="#/photo">Start with one photo</a>
-        <a class="btn ghost" href="#/samples">See sample looks</a>
+        ${items.length ? `<a class="btn ghost" href="#/samples">See sample looks</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
       </div>
       <p class="fine">Adults only. Your photo is used for try-ons and nothing else. <a href="privacy.html">How we handle it</a>.</p>
     </div>
+    <div class="hero-art" role="img" aria-label="A synthetic model next to a rail of three pieces marked Keep, Maybe and Skip, with friends' votes">
+      ${art}
+      <ul class="hero-rail" aria-hidden="true">
+        ${RAIL.map(([id, d, cls, votes]) => `<li><img src="assets/garments/${id}.jpg" alt=""><span class="pill ${cls}">${d}</span><small><span class="long">Friends </span>${votes}</small></li>`).join("")}
+      </ul>
+    </div>
+  </section>
+  <section class="how-wrap">
     <ol class="how">
       <li><span>1</span><div><strong>One photo, once</strong><p>Uploaded a single time and reused for every piece, so each look starts fast.</p></div></li>
       <li><span>2</span><div><strong>A rail, not a single item</strong><p>Pick up to four pieces from the shop, or paste any product image from any store.</p></div></li>
@@ -222,7 +303,7 @@ function renderHome() {
   <section class="band">
     <div><h2>For shoppers</h2><p>Decide between pieces the way you would in a fitting room, with someone you trust weighing in.</p></div>
     <div><h2>For stores</h2><p>One script tag adds "Try it on + ask a friend" to any product page. <a href="store/">See the demo store</a>.</p></div>
-    <div><h2>For the planet</h2><p>Every "skip" before checkout is a parcel that never ships twice.</p></div>
+    <div><h2>For the planet</h2><p>Every "skip" before checkout is a parcel that never ships out and back.</p></div>
   </section>`;
 }
 
@@ -283,29 +364,27 @@ function renderPhoto(advice) {
   $$("[data-model]").forEach((b) =>
     b.addEventListener("click", async () => {
       const m = MODELS.find((x) => x.id === b.dataset.model);
-      try {
-        const res = await fetch(m.src);
-        if (!res.ok) throw new Error();
-        await usePhoto(new File([await res.blob()], `${m.id}.jpg`, { type: "image/jpeg" }), m.id);
-      } catch {
-        $("#photo-status").innerHTML = adviceBox({ title: "The synthetic model didn't load", fix: "Check your connection and try again." });
-      }
+      await usePhoto(null, m);
     }),
   );
   if (photoExpired()) $("#photo-status").innerHTML = adviceBox({ title: "Your photo has expired", fix: "Photos are kept for 24 hours. Choose it again to continue." });
 }
 
-async function usePhoto(file, model) {
-  if (!file) return;
+// A shopper photo (file) or one of the synthetic models (m); exactly one is given.
+async function usePhoto(file, m) {
+  if (!file && !m) return;
+  const model = m?.id;
   const status = $("#photo-status");
-  status.innerHTML = `<span class="spinner"></span> Preparing the photo…`;
+  status.innerHTML = `<span class="spinner"></span> ${m ? "Getting the model ready…" : "Preparing the photo…"}`;
   try {
-    const img = await prepareImage(file);
+    // The server uploads its own copy of a synthetic model; a shopper photo is
+    // re-encoded here first (that also strips EXIF and GPS).
+    const img = m ? { preview: m.src, tips: [] } : await prepareImage(file);
     await waitForServer(status);
     $(".portrait").classList.remove("empty");
     $(".portrait").innerHTML = `<img src="${img.preview}" alt="${model ? "Synthetic model" : "Your photo"}">`;
     status.innerHTML = `<span class="spinner"></span> Uploading once to the fitting room…`;
-    const up = await api.uploadPhoto(img.blob, model ? "synthetic-model" : "adult-own-photo-agreed");
+    const up = m ? await api.useModel(model) : await api.uploadPhoto(img.blob);
     state.photo = { preview: img.preview, imageId: up.imageId, expiresAt: up.expiresAt, nonce: rid(6), model: model || null };
     // A new photo means new looks.
     state.looks = {};
@@ -316,7 +395,7 @@ async function usePhoto(file, model) {
     refocus(model ? `[data-model="${model}"]` : "#next");
     announce(`${model ? "Synthetic model" : "Photo"} ready. Next: build your rail.`);
     $("#photo-status").innerHTML =
-      `<span class="ok">✓ Ready. ${model ? "The synthetic model is" : "Your photo is"} on file for 24 hours.</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
+      `<span class="ok">✓ Ready. Next: build your rail.</span><span class="tip">${model ? "The synthetic model" : "Your photo"} can be used for 24 hours.</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
   } catch (e) {
     status.innerHTML = adviceBox(e instanceof ApiError ? e.advice : { title: "That photo didn't work", fix: e.message });
   }
@@ -619,6 +698,7 @@ async function pollAll() {
 // --------------------------------------------------------------- decide ----
 
 let current = null;
+let mode = "one"; // "one" look with the before/after slider, or "all" side by side
 
 function readyLooks() {
   return state.rail.filter((r) => state.looks[r.key]?.status === "success");
@@ -650,16 +730,33 @@ function renderDecide() {
   const skipped = state.rail.filter((x) => state.decisions[x.key] === "skip");
   const keptTotal = kept.reduce((s, x) => s + (x.price || 0), 0);
   const notes = [...new Set(state.votes.filter((v) => v.note).map((v) => `${v.from || "Friend"}: ${v.note}`))];
+  const undecided = ready.filter((x) => !state.decisions[x.key]).length;
+  const verdictButtons = (key, title, small) =>
+    `<div class="verdict${small ? " small" : ""}" role="group" aria-label="Your decision for ${h(title)}">
+      ${["keep", "maybe", "skip"].map((d) => `<button class="btn ${d} ${state.decisions[key] === d ? "on" : ""}" data-decide="${d}" data-for="${key}" aria-pressed="${state.decisions[key] === d}">${{ keep: "Keep", maybe: "Maybe", skip: "Skip" }[d]}</button>`).join("")}
+    </div>`;
+  const allGrid = `<ul class="all-looks" aria-label="All your looks">${ready.map((x) => {
+    const t = voteTally(x.key);
+    return `<li class="card">
+      <figure class="look"><img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="AI-generated try-on of you wearing the ${h(x.title)}"><figcaption>AI-generated try-on</figcaption></figure>
+      <p><strong>${h(x.title)}</strong>${x.price ? ` · ${money(x.price)}` : ""}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}</p>
+      ${verdictButtons(x.key, x.title, true)}
+    </li>`;
+  }).join("")}</ul>`;
 
   view().innerHTML = `
   <section class="step decide">
     <header class="step-head">
       <h1>Compare &amp; decide</h1>
       <p>Drag across the photo to see before and after. Mark each piece, then ask a friend.</p>
+      ${ready.length > 1 ? `<div class="seg" role="group" aria-label="How to view your looks">
+        <button class="chip" data-mode="one" aria-pressed="${mode === "one"}">One at a time</button>
+        <button class="chip" data-mode="all" aria-pressed="${mode === "all"}">All ${ready.length} side by side</button>
+      </div>` : ""}
     </header>
     <div class="decide-grid">
       <div class="viewer">
-        <div class="compare" id="compare" style="--pos:50%">
+        ${mode === "all" ? allGrid : `<div class="compare" id="compare" style="--pos:50%">
           <img class="before" src="${state.photo.preview}" alt="Your original photo">
           <img class="after" src="${h(absoluteUrl(l.resultUrl))}" alt="AI-generated try-on of you wearing the ${h(r.title)}">
           <div class="handle" aria-hidden="true"></div>
@@ -667,10 +764,8 @@ function renderDecide() {
           <input type="range" min="0" max="100" value="50" id="slider" aria-label="Before and after comparison" aria-valuetext="50% after">
         </div>
         <p class="caption">AI-generated try-on of the <strong>${h(r.title)}</strong> · made in ${secs(l.ms)} s · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
-        <div class="verdict" role="group" aria-label="Your decision for ${h(r.title)}">
-          ${["keep", "maybe", "skip"].map((d) => `<button class="btn ${d} ${state.decisions[r.key] === d ? "on" : ""}" data-decide="${d}" aria-pressed="${state.decisions[r.key] === d}">${{ keep: "Keep", maybe: "Maybe", skip: "Skip" }[d]}</button>`).join("")}
-        </div>
-        ${tally.up + tally.down ? `<p class="votes"><strong>Friends:</strong> 👍 ${tally.up} · 👎 ${tally.down}${Object.keys(tally.tags).length ? " · " + Object.entries(tally.tags).map(([t, n]) => `${h(t)} ×${n}`).join(", ") : ""}</p>` : ""}
+        ${verdictButtons(r.key, r.title)}
+        ${tally.up + tally.down ? `<p class="votes"><strong>Friends:</strong> 👍 ${tally.up} · 👎 ${tally.down}${Object.keys(tally.tags).length ? " · " + Object.entries(tally.tags).map(([t, n]) => `${h(t)} ×${n}`).join(", ") : ""}</p>` : ""}`}
       </div>
       <aside class="side">
         <ul class="thumbs" aria-label="Your looks">
@@ -685,7 +780,7 @@ function renderDecide() {
         </ul>
         <div class="card ask">
           <h2>Ask a friend</h2>
-          <p>Send a private link with these ${ready.length} looks. Your friend votes and sends a link back. Nothing is stored on our server.</p>
+          <p>${undecided ? `Not sure about ${undecided === 1 ? "one of them" : `${undecided} of them`}? ` : ""}Send a private link with these ${ready.length} looks. Your friend votes and sends a link back. Nothing is stored on our server.</p>
           <label>Your first name (optional) <input id="name" maxlength="30" value="${h(state.name)}" placeholder="e.g. Sam"></label>
           <button class="btn primary" id="ask">Share my looks</button>
           <p class="fine">Anyone with the link can see these looks until the images expire (24 hours).</p>
@@ -695,17 +790,37 @@ function renderDecide() {
         <div class="card summary">
           <h2>Your decision</h2>
           <p><strong>Keeping ${kept.length}</strong>${keptTotal ? ` · ${money(keptTotal)}` : ""}${kept.length ? `: ${kept.map((x) => h(x.title)).join(", ")}` : ""}</p>
-          <p><strong>${skipped.length} skipped before buying</strong>${skipped.length ? ` = ${skipped.length} return${skipped.length > 1 ? "s" : ""} that won't happen.` : "."}</p>
-          <button class="btn ghost small" id="restart">Start over</button>
+          <p><strong>${skipped.length} skipped</strong>${skipped.length ? ` before checkout: no money spent, nothing to send back.` : "."}</p>
+          ${kept.length ? `<button class="btn primary small" id="list">Copy my shopping list</button><div id="list-out"></div>` : `<p class="fine">Mark a piece Keep to build your shopping list.</p>`}
+          <button class="linkish" id="restart">Start over</button>
         </div>
       </aside>
     </div>
   </section>`;
 
   const cmp = $("#compare");
-  $("#slider").addEventListener("input", (e) => {
+  $("#slider")?.addEventListener("input", (e) => {
     cmp.style.setProperty("--pos", `${e.target.value}%`);
     e.target.setAttribute("aria-valuetext", `${e.target.value}% after`);
+  });
+  $$("[data-mode]").forEach((b) =>
+    b.addEventListener("click", () => {
+      mode = b.dataset.mode;
+      renderDecide();
+      refocus(`[data-mode="${mode}"]`);
+      announce(mode === "all" ? `Showing all ${ready.length} looks side by side.` : `Showing one look at a time.`);
+    }),
+  );
+  $("#list")?.addEventListener("click", async (e) => {
+    const lines = kept.map((x) => `- ${x.title}${x.price ? ` (${money(x.price)})` : ""}${x.url ? `: ${x.url}` : ""}`);
+    const text = `My Second Opinion shopping list\n${lines.join("\n")}${keptTotal ? `\nTotal ${money(keptTotal)}` : ""}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      e.target.textContent = "Copied ✓";
+      announce("Shopping list copied.");
+    } catch {
+      $("#list-out").innerHTML = `<label>Your list <textarea readonly rows="${lines.length + 2}">${h(text)}</textarea></label>`;
+    }
   });
   $$("[data-look]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -716,16 +831,22 @@ function renderDecide() {
   );
   $$("[data-decide]").forEach((b) =>
     b.addEventListener("click", () => {
-      state.decisions[r.key] = state.decisions[r.key] === b.dataset.decide ? undefined : b.dataset.decide;
+      const it = ready.find((x) => x.key === b.dataset.for);
+      state.decisions[it.key] = state.decisions[it.key] === b.dataset.decide ? undefined : b.dataset.decide;
       save();
-      // Move on to the next undecided look.
+      const d = state.decisions[it.key];
       const next = ready.find((x) => !state.decisions[x.key]);
-      const d = state.decisions[r.key];
+      if (mode === "all") {
+        renderDecide();
+        announce(d ? `${it.title}: ${d}.${next ? "" : " Every look is decided."}` : `${it.title}: undecided.`);
+        return refocus(`[data-for="${it.key}"][data-decide="${b.dataset.decide}"]`);
+      }
+      // Move on to the next undecided look.
       if (d && next) current = next.key;
       renderDecide();
       const nowTitle = ready.find((x) => x.key === current).title;
-      announce(d ? `${r.title}: ${d}.${next ? ` Now showing ${nowTitle}.` : " Every look is decided."}` : `${r.title}: undecided.`);
-      refocus(current === r.key ? `[data-decide="${b.dataset.decide}"]` : "#slider");
+      announce(d ? `${it.title}: ${d}.${next ? ` Now showing ${nowTitle}.` : " Every look is decided."}` : `${it.title}: undecided.`);
+      refocus(current === it.key ? `[data-decide="${b.dataset.decide}"]` : "#slider");
     }),
   );
   $("#name").addEventListener("change", (e) => { state.name = e.target.value.trim(); save(); });
@@ -739,13 +860,17 @@ function renderDecide() {
     };
     const url = linkTo("friend", payload);
     const how = await shareLink(url, { title: "Second opinion?", text: `${state.name || "I"} need${state.name ? "s" : ""} your second opinion on ${ready.length} looks.` });
-    $("#ask-out").innerHTML = `<label>Your private link <input readonly value="${h(url)}" onclick="this.select()"></label>
-      <p class="fine">${how === "copied" ? "Copied. Paste it into a chat with your friend." : how === "shared" ? "Shared. Their votes come back as a link: just open it." : "Copy the link and send it to a friend."}</p>`;
+    linkBox($("#ask-out"), "Your private link", url, how, {
+      copied: "Copied. Paste it into a chat with your friend. When their votes come back as a link, just open it.",
+      shared: "Shared. Their votes come back as a link: just open it.",
+      cancelled: "Not sent. Copy the link and send it to a friend.",
+      manual: "Copy the link and send it to a friend.",
+    });
   });
   $("#restart").addEventListener("click", () => {
-    if (!confirm("Start over? Your photo, rail and looks will be cleared from this browser.")) return;
+    if (!confirm("Start over? Your photo, rail, looks and votes will be cleared from this browser.")) return;
     state = blank();
-    save();
+    forget();
     go("/");
   });
 }
@@ -758,7 +883,14 @@ function renderFriend(data) {
     view().innerHTML = `<section class="step"><h1>This link doesn't work</h1><p>It may be incomplete. Ask your friend to send it again.</p></section>`;
     return;
   }
-  const looks = p.looks.slice(0, MAX_RAIL).filter((l) => /^https?:\/\//.test(l.r));
+  const looks = p.looks
+    .slice(0, MAX_RAIL)
+    .map((l) => ({ k: String(l.k || "").slice(0, 20), t: String(l.t || "A look").slice(0, 120), r: safeImg(l.r) }))
+    .filter((l) => l.k && l.r);
+  if (!looks.length) {
+    view().innerHTML = `<section class="step"><h1>This link doesn't work</h1><p>Its looks have expired or can't be shown. Ask your friend to send a new one.</p></section>`;
+    return;
+  }
   const votes = {};
   const TAGS = ["Colour", "Fit", "Style", "Occasion"];
   view().className = "friend-view";
@@ -814,11 +946,23 @@ function renderFriend(data) {
     const items = {};
     for (const [k, v] of Object.entries(votes)) if (v.v || v.tags.length) items[k] = v;
     if (!Object.keys(items).length) return toast("Vote on at least one look first.");
-    const reply = { v: 1, from: $("#fname").value.trim() || undefined, note: $("#fnote").value.trim() || undefined, items, titles: Object.fromEntries(looks.map((l) => [l.k, l.t])) };
+    const voted = looks.filter((l) => items[l.k]);
+    const reply = {
+      v: 1,
+      from: $("#fname").value.trim() || undefined,
+      note: $("#fnote").value.trim() || undefined,
+      items,
+      titles: Object.fromEntries(voted.map((l) => [l.k, l.t])),
+      imgs: Object.fromEntries(voted.map((l) => [l.k, l.r])),
+    };
     const url = linkTo("reply", reply);
     const how = await shareLink(url, { title: "My votes", text: "Here's my second opinion:" });
-    $("#send-out").innerHTML = `<label>Your reply link <input readonly value="${h(url)}" onclick="this.select()"></label>
-      <p class="fine">${how === "copied" ? "Copied. Paste it back into your chat." : how === "shared" ? "Sent. Thanks for helping!" : "Copy this link and send it back."}</p>`;
+    linkBox($("#send-out"), "Your reply link", url, how, {
+      copied: "Copied. Paste it back into your chat.",
+      shared: "Sent. Thanks for helping!",
+      cancelled: "Not sent yet. Copy this link and send it back.",
+      manual: "Copy this link and send it back.",
+    });
   });
 }
 
@@ -837,25 +981,32 @@ function renderReply(data) {
     history.replaceState(null, "", "#/decide");
     return render();
   }
-  // Opened on a different device: show the votes on their own.
+  // Opened somewhere the looks aren't saved (another device, or after Start
+  // over): show the votes with the looks they were about.
   view().innerHTML = `
   <section class="step">
     <header class="step-head"><h1>${h(p.from || "Your friend")}'s votes</h1>
-    <p>Open this link on the device where you made your looks to see the votes next to them.</p></header>
-    <div class="card"><ul class="plain">${Object.entries(p.items).map(([k, v]) => `<li>${v.v > 0 ? "👍" : v.v < 0 ? "👎" : "·"} <strong>${h(p.titles?.[k] || "A look")}</strong>${v.tags?.length ? ` (${v.tags.map(h).join(", ")})` : ""}</li>`).join("")}</ul>
-    ${p.note ? `<p>“${h(p.note)}”</p>` : ""}</div>
+    <p>Open this link in the browser where you made your looks to see the votes next to them.</p></header>
+    <ul class="all-looks" aria-label="Votes">${Object.entries(p.items).slice(0, MAX_RAIL).map(([k, v]) => {
+      const img = safeImg(p.imgs?.[k]);
+      return `<li class="card">
+        ${img ? `<figure class="look"><img src="${h(img)}" alt="AI-generated try-on: ${h(p.titles?.[k] || "a look")}" onerror="this.closest('figure').classList.add('gone')"><figcaption>AI-generated try-on</figcaption></figure>` : ""}
+        <p>${v.v > 0 ? "👍 Keep it" : v.v < 0 ? "👎 Skip it" : "No vote"} · <strong>${h(p.titles?.[k] || "A look")}</strong>${v.tags?.length ? ` (${v.tags.map(h).join(", ")})` : ""}</p>
+      </li>`;
+    }).join("")}</ul>
+    ${p.note ? `<div class="card"><p>“${h(p.note)}”</p></div>` : ""}
   </section>`;
 }
 
 // -------------------------------------------------------------- samples ----
 
 async function renderSamples() {
-  const data = await fetch("samples/samples.json").then((r) => r.json()).catch(() => ({ items: [] }));
+  const data = { items: await samples() };
   view().innerHTML = `
   <section class="step">
     <header class="step-head">
       <h1>Sample looks</h1>
-      <p>Real results from the Clothsy AI try-on API, made with the developer's own photo. Always open, even when live try-ons are paused.</p>
+      <p>Real results from the Clothsy AI try-on API on the two synthetic models (AI-generated people, not real ones). Always open, even when live try-ons are paused.</p>
     </header>
     <div class="samples">
       ${data.items.length ? data.items.map((s) => `
@@ -901,5 +1052,9 @@ window.addEventListener("online", () => {
 
 refreshHealth();
 render();
+// No sample looks yet: don't link to an empty page from the footer.
+samples().then((items) => {
+  if (!items.length) $$('[data-samples-link]').forEach((el) => (el.hidden = true));
+});
 // Expose a small hook for the automated QA script.
 window.__so = { state: () => state, health: () => health };

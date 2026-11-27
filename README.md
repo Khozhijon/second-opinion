@@ -22,12 +22,12 @@ Online shoppers decide between pieces, not one item at a time, and they often as
 | Upload once | The shopper photo goes to `images.upload` once, and the `img_…` id is reused for every piece on the rail. Shop garments are uploaded once and cached for 23 h | `/api/photo`, `shopGarment()` |
 | Async + progress | `tryons.create` returns at once, and the browser polls `retrieve` every 2.5 s with a live timer and the final seconds per look | `/api/tryons`, `public/app.js` |
 | Idempotency | One key per shopper click (`photoNonce_itemKey_attempt`). Retries reuse it, so nothing starts or charges twice | `startLook()` |
-| Rate limits | A FIFO pacer keeps starts at or under 12 a minute, so a full rail from several visitors never hits `RATE_LIMITED`. The SDK honours `Retry-After` | `server/guard.js` |
+| Rate limits | A FIFO pacer keeps starts at or under 12 a minute; status checks are cached for 2 s per look and budgeted at 50 a minute for the whole server (Clothsy allows 60), so many shoppers polling at once never hit `RATE_LIMITED`. The SDK honours `Retry-After` | `server/guard.js`, `lookStatus()` |
 | Errors | Every API error code becomes plain advice with a next step ("use a full-length photo of just you", "save the image and upload it instead") | `server/advice.js` |
 | Product titles | The product name is always sent as `title` for better garment placement | `/api/tryons` |
-| Consent | No upload before an explicit adult-and-consent checkbox; `consent: true` is sent only then. Or pick one of two **synthetic models** (fully AI-generated, labelled as such) to try the app without uploading yourself | photo step |
+| Consent | No upload before an explicit adult-and-consent checkbox; `consent: true` is sent only then. Or pick one of two **synthetic models** (fully AI-generated, labelled as such) to try the app without uploading yourself; the server uploads its own copy of the model, so no other image can pass as one | photo step, `/api/model` |
 | AI label | Every result is captioned "AI-generated try-on" and has matching alt text, as Clothsy's AI-label guide asks | all views |
-| Credit guard | `account.credits()` plus a per-visitor daily limit and a credit floor keep the free demo usable for everyone. Sample looks stay open when live try-ons pause | `server/guard.js` |
+| Credit guard | `account.credits()` plus a per-visitor daily limit, a daily cap for all visitors together and a credit floor keep the free demo usable for everyone. The visitor id counts `X-Forwarded-For` from the right, so a faked header can't reset it. Sample looks stay open when live try-ons pause | `server/guard.js` |
 
 ## Run it
 
@@ -53,6 +53,8 @@ CLOTHSY_API_KEY=clothsy_live_... npm start
 | `PORT` | 8787 | |
 | `ALLOWED_ORIGINS` | | Comma-separated origins allowed to call the API (e.g. the GitHub Pages site) |
 | `VISITOR_DAILY` | 4 | Live try-ons per visitor per UTC day |
+| `DAILY_CAP` | 25 | Live try-ons per UTC day for all visitors together |
+| `PROXY_HOPS` | 1 | Proxies in front of the server that append to `X-Forwarded-For` (Render: 1) |
 | `CREDIT_FLOOR` | 8 | Live try-ons pause at this many credits left |
 
 ### Tests
@@ -100,7 +102,7 @@ The button opens Second Opinion with that product already on the rail. The store
 
 ## Privacy
 
-Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once to Clothsy, which deletes them within 35 days. Result images live for 24 hours. The rail, looks and votes stay in the browser tab. Share links carry their data after the `#`, which browsers never send to a server. See [`public/privacy.html`](public/privacy.html).
+Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once to Clothsy, which deletes them within 35 days. Result images live for 24 hours. The rail, looks and votes stay in this browser (local storage, dropped after 24 hours or on "Start over"), so a reply link opened in a new tab still finds them. Share links carry their data after the `#`, which browsers never send to a server. See [`public/privacy.html`](public/privacy.html).
 
 ## Credits
 

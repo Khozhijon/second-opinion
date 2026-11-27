@@ -56,7 +56,7 @@ async function axe(label) {
 async function useModelA() {
   await page.goto(base + "#/photo");
   await page.getByRole("button", { name: /Use Model A/ }).click();
-  await page.getByText(/Ready\. The synthetic model is on file/).waitFor({ timeout: 20000 });
+  await page.getByText(/Ready\. Next: build your rail/).waitFor({ timeout: 20000 });
 }
 
 async function railWith(items) {

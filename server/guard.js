@@ -1,15 +1,21 @@
 // Protects the team's limited try-on credits so the public demo stays usable
 // for judges until judging ends:
-//  - each visitor gets a few live try-ons per UTC day;
+//  - each visitor gets a few live try-ons per UTC day, and all visitors
+//    together get a daily cap, so no one script can drain the demo;
 //  - live try-ons pause when the account falls to a floor of credits;
+//  - status checks stay under Clothsy's 60-a-minute account limit;
 //  - starts are paced to Clothsy's 12-a-minute limit with a FIFO wait,
 //    so a full rail never trips RATE_LIMITED.
 
 import { createHash } from "node:crypto";
 
 export class Guard {
-  constructor({ perVisitor = 4, floor = 8, startsPerMinute = 12, maxWaitMs = 40_000, now = () => Date.now() } = {}) {
+  constructor({ perVisitor = 4, dailyCap = 25, floor = 8, startsPerMinute = 12, checksPerMinute = 50, maxWaitMs = 40_000, now = () => Date.now() } = {}) {
     this.perVisitor = perVisitor;
+    this.dailyCap = dailyCap;
+    this.checksPerMinute = checksPerMinute;
+    this.checks = []; // timestamps of status checks sent to Clothsy
+    this.total = { day: "", count: 0 }; // all visitors, this UTC day
     this.floor = floor;
     this.startsPerMinute = startsPerMinute;
     this.maxWaitMs = maxWaitMs;
@@ -36,11 +42,19 @@ export class Guard {
   /** Throws a coded error if this visitor may not start a live try-on. */
   check(visitor, credits) {
     if (this.remaining(visitor) <= 0) throw coded("VISITOR_LIMIT", 429);
+    if (this.#todayTotal() >= this.dailyCap) throw coded("DAILY_CAP", 503);
     if (typeof credits === "number" && credits <= this.floor) throw coded("CREDIT_FLOOR", 503);
+  }
+
+  #todayTotal() {
+    if (this.total.day !== this.#day()) this.total = { day: this.#day(), count: 0 };
+    return this.total.count;
   }
 
   charge(visitor, tryonId) {
     const day = this.#day();
+    this.#todayTotal();
+    this.total.count += 1;
     const u = this.used.get(visitor);
     if (!u || u.day !== day) this.used.set(visitor, { day, count: 1 });
     else u.count += 1;
@@ -54,6 +68,16 @@ export class Guard {
     this.owner.delete(tryonId);
     const u = this.used.get(visitor);
     if (u && u.count > 0) u.count -= 1;
+    if (this.#todayTotal() > 0) this.total.count -= 1;
+  }
+
+  /** True if a status check may go to Clothsy now (and counts it); false means answer from cache. */
+  allowCheck() {
+    const t = this.now();
+    this.checks = this.checks.filter((s) => t - s < 60_000);
+    if (this.checks.length >= this.checksPerMinute) return false;
+    this.checks.push(t);
+    return true;
   }
 
   /** Milliseconds to wait before the next start may go out (reserves the slot). */

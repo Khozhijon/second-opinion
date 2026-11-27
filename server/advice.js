@@ -66,6 +66,11 @@ const ADVICE = {
     fix: "To keep the demo free for everyone, each visitor gets a few live try-ons a day. The sample looks are always open.",
     step: "samples",
   },
+  DAILY_CAP: {
+    title: "Today's live try-ons are used up",
+    fix: "The free demo has a daily limit so it lasts for everyone. It resets at midnight UTC; the sample looks are always open.",
+    step: "samples",
+  },
   CREDIT_FLOOR: {
     title: "Live try-ons are paused",
     fix: "The demo is saving its last try-ons for judges. The sample looks show the full experience.",

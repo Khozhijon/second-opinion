@@ -12,7 +12,7 @@ const JPEG = Buffer.from(
 );
 
 async function boot(env = {}) {
-  const app = createApp({ CLOTHSY_MOCK: "1", MOCK_MIN_MS: "50", MOCK_MAX_MS: "80", VISITOR_DAILY: "3", ...env });
+  const app = createApp({ CLOTHSY_MOCK: "1", MOCK_MIN_MS: "50", MOCK_MAX_MS: "80", VISITOR_DAILY: "3", STATUS_CACHE_MS: "0", ...env });
   const server = createServer(app.handle);
   await new Promise((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -129,6 +129,64 @@ test("per-visitor daily limit, with a refund when a try-on fails", async () => {
   assert.equal(f.body.status, "failed");
   assert.equal((await go(4)).status, 202);
   await s.close();
+});
+
+test("synthetic models are uploaded by the server; the old consent header no longer passes any image", async () => {
+  const s = await boot();
+  const ok = await s.j("/api/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "model-a" }) });
+  assert.equal(ok.status, 201);
+  assert.match(ok.body.imageId, /^img_/);
+  const again = await s.j("/api/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "model-a" }) });
+  assert.equal(again.body.imageId, ok.body.imageId, "the model is uploaded once and reused");
+  const unknown = await s.j("/api/model", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "someone-else" }) });
+  assert.equal(unknown.status, 403);
+  const spoof = await s.j("/api/photo", { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Consent": "synthetic-model" }, body: JPEG });
+  assert.equal(spoof.status, 403);
+  await s.close();
+});
+
+test("a faked X-Forwarded-For does not reset the visitor limit", async () => {
+  const s = await boot({ VISITOR_DAILY: "2" });
+  const up = await photo(s.j);
+  const go = (n) =>
+    s.j("/api/tryons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": `10.0.0.${n}, 203.0.113.9` },
+      body: JSON.stringify({ consent: true, personImageId: up.body.imageId, garment: { url: "https://example.com/a.jpg" }, title: "Tee", clientKey: `k_xff_${n}_abc` }),
+    });
+  assert.equal((await go(1)).status, 202);
+  assert.equal((await go(2)).status, 202);
+  const blocked = await go(3);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.error.code, "VISITOR_LIMIT");
+  await s.close();
+});
+
+test("a daily cap across all visitors keeps credits for judges", async () => {
+  const s = await boot({ VISITOR_DAILY: "5", DAILY_CAP: "2" });
+  const up = await photo(s.j);
+  const go = (n) =>
+    s.j("/api/tryons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": `198.51.100.${n}` },
+      body: JSON.stringify({ consent: true, personImageId: up.body.imageId, garment: { url: "https://example.com/a.jpg" }, title: "Tee", clientKey: `k_cap_${n}_abc` }),
+    });
+  assert.equal((await go(1)).status, 202);
+  assert.equal((await go(2)).status, 202);
+  const capped = await go(3);
+  assert.equal(capped.status, 503);
+  assert.equal(capped.body.error.code, "DAILY_CAP");
+  assert.equal(capped.body.error.step, "samples");
+  await s.close();
+});
+
+test("status checks stay under Clothsy's 60 a minute, answered from cache past the budget", () => {
+  let t = 0;
+  const g = new Guard({ checksPerMinute: 50, now: () => t });
+  for (let i = 0; i < 50; i++) assert.equal(g.allowCheck(), true);
+  assert.equal(g.allowCheck(), false);
+  t += 60_001;
+  assert.equal(g.allowCheck(), true);
 });
 
 test("static files are served and private/traversal paths are not", async () => {

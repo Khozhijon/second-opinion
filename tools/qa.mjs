@@ -66,7 +66,7 @@ try {
       // Synthetic model: no real person, so no consent box is needed.
       await page.getByRole("button", { name: /Use Model A/ }).click();
     }
-    await page.getByText(/Ready\. (Your photo|The synthetic model) is on file/).waitFor({ timeout: 20000 });
+    await page.getByText(/Ready\. Next: build your rail/).waitFor({ timeout: 20000 });
     await snap("02-photo");
   });
 
@@ -119,6 +119,23 @@ try {
     return { summary: (await page.locator(".summary").innerText()).replace(/\s+/g, " ") };
   });
 
+  await step("decide: all looks side by side, then a shopping list", async () => {
+    await page.getByRole("button", { name: /side by side/ }).click();
+    const n = await page.locator(".all-looks li").count();
+    if (n < 2) throw new Error(`grid shows ${n} looks`);
+    await page.locator(".all-looks li").nth(1).getByRole("button", { name: "Maybe", exact: true }).click();
+    const pressed = await page.locator(".all-looks li").nth(1).getByRole("button", { name: "Maybe", exact: true }).getAttribute("aria-pressed");
+    if (pressed !== "true") throw new Error("verdict in the grid did not stick");
+    await snap("06b-all-looks");
+    await page.getByRole("button", { name: "Copy my shopping list" }).click();
+    await page.getByRole("button", { name: "Copied ✓" }).waitFor();
+    const list = await page.evaluate(() => navigator.clipboard.readText());
+    if (!/shopping list/.test(list)) throw new Error("list not copied");
+    await page.getByRole("button", { name: "One at a time" }).click();
+    await page.locator("#compare").waitFor();
+    return { looks: n };
+  });
+
   await step("ask a friend: link made", async () => {
     await page.locator("#name").fill("Sam");
     await page.getByRole("button", { name: "Share my looks" }).click();
@@ -126,6 +143,8 @@ try {
     await input.waitFor();
     friendLink = await input.inputValue();
     if (!friendLink.includes("#/friend/")) throw new Error("no friend link");
+    await page.locator("#ask-out").getByRole("button", { name: "Copy link" }).click();
+    await page.locator("#ask-out").getByRole("button", { name: "Copied ✓" }).waitFor();
     return { linkLength: friendLink.length };
   });
 
@@ -150,11 +169,40 @@ try {
     return { looks: n };
   });
 
+  await step("reply opened in a new tab (as from a chat app) still merges", async () => {
+    const tab = await ctx.newPage();
+    await tab.goto(replyLink);
+    await tab.getByText(/Friends:/).waitFor();
+    await tab.getByText("Alex: The first one, no question.").waitFor();
+    await tab.close();
+  });
+
   await step("reply merges into the shopper's decision page", async () => {
     await page.goto(replyLink);
     await page.getByText(/Friends:/).waitFor();
     await page.getByText("Alex: The first one, no question.").waitFor();
     await snap("08-votes");
+  });
+
+  await step("reply on another device shows the votes with their looks", async () => {
+    const other = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const o = await other.newPage();
+    await o.goto(replyLink);
+    await o.getByRole("heading", { name: /Alex's votes/ }).waitFor();
+    const imgs = await o.locator(".all-looks img").count();
+    if (!imgs) throw new Error("no look images in the stand-alone reply");
+    if (shots) await o.screenshot({ path: join(shots, "08b-reply-elsewhere.png") });
+    await other.close();
+    return { imgs };
+  });
+
+  await step("a crafted friend link with an outside image is refused", async () => {
+    const other = await browser.newContext();
+    const o = await other.newPage();
+    const bad = Buffer.from(JSON.stringify({ v: 1, from: "Sam", looks: [{ k: "abc12345", t: "Shirt", r: "https://evil.example/x.jpg" }] })).toString("base64url");
+    await o.goto(base + "#/friend/" + bad);
+    await o.getByRole("heading", { name: "This link doesn't work" }).waitFor();
+    await other.close();
   });
 
   await step("demo store button opens the app with the product on the rail", async () => {

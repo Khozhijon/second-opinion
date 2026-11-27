@@ -45,8 +45,11 @@ export function createApp(env = process.env) {
   });
   const guard = new Guard({
     perVisitor: Number(env.VISITOR_DAILY ?? 4),
+    dailyCap: Number(env.DAILY_CAP ?? 25),
     floor: Number(env.CREDIT_FLOOR ?? 8),
   });
+  // How many proxies in front of us append to X-Forwarded-For (Render: 1).
+  const proxyHops = Math.max(0, Number(env.PROXY_HOPS ?? 1));
   const origins = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
   const started = Date.now();
 
@@ -86,6 +89,33 @@ export function createApp(env = process.env) {
     return { item, imageId: up.id };
   }
 
+  const MODELS = { "model-a": "assets/models/model-a.jpg", "model-b": "assets/models/model-b.jpg" };
+  const modelIds = new Map(); // model -> { imageId, expiresAt }
+  async function modelImage(model) {
+    if (!MODELS[model]) throw coded("CONSENT_REQUIRED", 403);
+    const cached = modelIds.get(model);
+    if (cached && Date.parse(cached.expiresAt) > Date.now() + 3600e3) return cached;
+    const bytes = await readFile(join(PUBLIC, MODELS[model]));
+    const up = await clothsy.images.upload(bytes, { contentType: "image/jpeg", filename: `${model}.jpg` });
+    const out = { imageId: up.id, expiresAt: up.expiresAt };
+    modelIds.set(model, out);
+    return out;
+  }
+
+  // Status checks: answered from a short cache, and never more than the guard's
+  // budget a minute go to Clothsy, whatever the number of shoppers polling.
+  const looks = new Map(); // id -> { at, t }
+  const cacheMs = Number(env.STATUS_CACHE_MS ?? 2000);
+  async function lookStatus(id) {
+    const c = looks.get(id);
+    if (c && (c.t.status !== "pending" || Date.now() - c.at < cacheMs)) return c.t;
+    if (!guard.allowCheck()) return c?.t || { id, status: "pending", resultUrl: null };
+    const t = await clothsy.tryons.retrieve(id);
+    looks.set(id, { at: Date.now(), t });
+    if (looks.size > 2000) for (const k of [...looks.keys()].slice(0, 500)) looks.delete(k);
+    return t;
+  }
+
   async function handle(req, res) {
     const url = new URL(req.url, "http://local");
     const origin = req.headers.origin;
@@ -107,7 +137,7 @@ export function createApp(env = process.env) {
 
   async function api(req, res, url) {
     const p = url.pathname;
-    const visitor = Guard.visitorId(clientIp(req), req.headers["user-agent"]);
+    const visitor = Guard.visitorId(clientIp(req, proxyHops), req.headers["user-agent"]);
     res.setHeader("Cache-Control", "no-store");
 
     if (req.method === "GET" && p === "/api/health") {
@@ -124,10 +154,17 @@ export function createApp(env = process.env) {
 
     if (req.method === "GET" && p === "/api/shop") return sendJson(res, 200, await loadCatalog());
 
+    if (req.method === "POST" && p === "/api/model") {
+      // One of the app's synthetic (AI-generated) models: the server uploads its
+      // own file, so no other image can pass as a "model".
+      const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+      const up = await modelImage(String(body.model || ""));
+      return sendJson(res, 201, up);
+    }
+
     if (req.method === "POST" && (p === "/api/photo" || p === "/api/garment")) {
-      // Either the shopper ticked the adult + consent box, or they chose one of
-      // the app's synthetic (AI-generated) models, which shows no real person.
-      if (p === "/api/photo" && !["adult-own-photo-agreed", "synthetic-model"].includes(req.headers["x-consent"])) {
+      // A shopper photo needs the adult + consent box ticked.
+      if (p === "/api/photo" && req.headers["x-consent"] !== "adult-own-photo-agreed") {
         throw coded("CONSENT_REQUIRED", 403);
       }
       const type = String(req.headers["content-type"] || "").split(";")[0];
@@ -181,7 +218,7 @@ export function createApp(env = process.env) {
 
     const m = p.match(/^\/api\/tryons\/([A-Za-z0-9-]{8,80})$/);
     if (req.method === "GET" && m) {
-      const t = await clothsy.tryons.retrieve(m[1]);
+      const t = await lookStatus(m[1]);
       if (t.status === "failed") guard.refund(t.id);
       return sendJson(res, 200, {
         id: t.id,
@@ -223,9 +260,12 @@ export function createApp(env = process.env) {
   return { handle, guard, mockMode, clothsy };
 }
 
-function clientIp(req) {
-  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  return fwd || req.socket?.remoteAddress || "unknown";
+// The left part of X-Forwarded-For is whatever the client sent, so it can be
+// faked. Count back from the right by the number of proxies we trust instead.
+export function clientIp(req, hops = 1) {
+  const chain = String(req.headers["x-forwarded-for"] || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (hops > 0 && chain.length) return chain[Math.max(0, chain.length - hops)];
+  return req.socket?.remoteAddress || "unknown";
 }
 
 function readBody(req) {
