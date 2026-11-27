@@ -1,0 +1,170 @@
+// End-to-end check of the whole shopper + friend flow in headless Chromium,
+// against a running server (default http://localhost:5190, demo engine).
+// Usage: node tools/qa.mjs [baseUrl] [--shots=dir] [--mobile]
+// Prints JSON: one line per step, and a final { ok } summary.
+
+import { createRequire } from "node:module";
+import { mkdirSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
+const require = createRequire("/Users/khozhi/LocationKH/package.json");
+const { chromium } = require("playwright");
+
+const args = process.argv.slice(2);
+const base = (args.find((a) => /^https?:/.test(a)) || "http://localhost:5190/").replace(/\/?$/, "/");
+const shots = args.find((a) => a.startsWith("--shots="))?.slice(8);
+const mobile = args.includes("--mobile");
+const personPhoto = args.find((a) => a.startsWith("--photo="))?.slice(8);
+if (shots) mkdirSync(shots, { recursive: true });
+
+const results = [];
+const step = async (name, fn) => {
+  const t = Date.now();
+  try {
+    const info = await fn();
+    results.push({ step: name, ok: true, ms: Date.now() - t, ...(info || {}) });
+  } catch (e) {
+    results.push({ step: name, ok: false, ms: Date.now() - t, error: String(e.message || e).slice(0, 300) });
+    throw e;
+  } finally {
+    console.log(JSON.stringify(results.at(-1)));
+  }
+};
+
+const browser = await chromium.launch({ headless: true });
+const ctx = await browser.newContext(
+  mobile
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1 },
+);
+await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(base).origin });
+const page = await ctx.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+const snap = async (name) => shots && page.screenshot({ path: join(shots, `${mobile ? "m-" : ""}${name}.png`), fullPage: false });
+
+let friendLink;
+let replyLink;
+try {
+  await step("home", async () => {
+    await page.goto(base);
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    await page.waitForFunction(() => !/Connecting/.test(document.querySelector("#engine").textContent));
+    await snap("01-home");
+    return { engine: await page.locator("#engine").textContent() };
+  });
+
+  await step("photo: blocked until consent", async () => {
+    await page.getByRole("link", { name: "Start with one photo" }).click();
+    if (!(await page.locator("#pick").isDisabled())) throw new Error("file input enabled before consent");
+    await page.locator("#consent").check();
+    const file = personPhoto || join(resolve("public/assets/garments"), readdirSync("public/assets/garments").find((f) => f.endsWith(".jpg")));
+    await page.locator("#pick").setInputFiles(file);
+    await page.getByText("Ready. Your photo is on file").waitFor({ timeout: 20000 });
+    await snap("02-photo");
+  });
+
+  await step("rail: add three shop pieces", async () => {
+    await page.getByRole("link", { name: /Build your rail/ }).click();
+    const adds = page.getByRole("button", { name: "Add to rail" });
+    await adds.first().waitFor();
+    const n = Math.min(3, await adds.count());
+    for (let i = 0; i < n; i++) await page.getByRole("button", { name: "Add to rail" }).first().click();
+    await page.getByText(`${n} of 4 on your rail`).waitFor();
+    await snap("03-rail");
+    return { pieces: n };
+  });
+
+  await step("rail: add one from a store link", async () => {
+    await page.locator("#by-url input[name=url]").fill("https://example.com/products/linen-dress.jpg");
+    await page.locator("#by-url input[name=title]").fill("Linen midi dress");
+    await page.locator("#by-url button").click();
+    await page.getByText("4 of 4 on your rail").waitFor();
+  });
+
+  await step("fitting room: all looks finish with timings", async () => {
+    await page.getByRole("link", { name: /Try 4 on/ }).click();
+    await page.getByText(/Fitting…|Starting…|In the queue…/).first().waitFor();
+    await snap("04-fitting");
+    await page.waitForFunction(() => /4 of 4 ready/.test(document.querySelector("#fit-count")?.textContent || ""), null, { timeout: 90000 });
+    await snap("05-ready");
+    return { summary: await page.locator("#fit-summary").textContent() };
+  });
+
+  await step("decide: compare slider + verdicts", async () => {
+    await page.getByRole("link", { name: /Compare & decide/ }).click();
+    await page.locator("#compare").waitFor();
+    await page.locator("#slider").fill("25");
+    const pos = await page.locator("#compare").evaluate((el) => el.style.getPropertyValue("--pos"));
+    if (pos !== "25%") throw new Error(`slider did not move: ${pos}`);
+    await page.getByRole("button", { name: "Keep" }).click();
+    await page.getByRole("button", { name: "Skip" }).click();
+    await page.getByRole("button", { name: "Keep" }).click();
+    await snap("06-decide");
+    return { summary: (await page.locator(".summary").innerText()).replace(/\s+/g, " ") };
+  });
+
+  await step("ask a friend: link made", async () => {
+    await page.locator("#name").fill("Sam");
+    await page.getByRole("button", { name: "Share my looks" }).click();
+    const input = page.locator("#ask-out input");
+    await input.waitFor();
+    friendLink = await input.inputValue();
+    if (!friendLink.includes("#/friend/")) throw new Error("no friend link");
+    return { linkLength: friendLink.length };
+  });
+
+  await step("friend: votes and replies (fresh browser)", async () => {
+    const fctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await fctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(base).origin });
+    const f = await fctx.newPage();
+    await f.goto(friendLink);
+    await f.getByRole("heading", { name: /Sam wants your second opinion/ }).waitFor();
+    const cards = f.locator(".fvote");
+    const n = await cards.count();
+    for (let i = 0; i < n; i++) {
+      await cards.nth(i).getByRole("button", { name: i % 2 ? /Skip it/ : /Keep it/ }).click();
+      if (i === 0) await cards.nth(i).getByRole("button", { name: "Colour" }).click();
+    }
+    await f.locator("#fname").fill("Alex");
+    await f.locator("#fnote").fill("The first one, no question.");
+    if (shots) await f.screenshot({ path: join(shots, "07-friend.png") });
+    await f.getByRole("button", { name: "Send my votes back" }).click();
+    replyLink = await f.locator("#send-out input").inputValue();
+    await fctx.close();
+    return { looks: n };
+  });
+
+  await step("reply merges into the shopper's decision page", async () => {
+    await page.goto(replyLink);
+    await page.getByText(/Friends:/).waitFor();
+    await page.getByText("Alex: The first one, no question.").waitFor();
+    await snap("08-votes");
+  });
+
+  await step("demo store button opens the app with the product on the rail", async () => {
+    await page.goto(base + "store/");
+    const btn = page.getByRole("link", { name: /Try it on \+ ask a friend/ }).first();
+    await btn.waitFor();
+    const href = await btn.getAttribute("href");
+    if (!/#\/start\?g=https/.test(href)) throw new Error(`bad href ${href}`);
+    if (shots) await page.screenshot({ path: join(shots, "09-store.png") });
+  });
+
+  await step("privacy page", async () => {
+    await page.goto(base + "privacy.html");
+    await page.getByText("35 days").first().waitFor();
+  });
+
+  await step("no console errors", async () => {
+    const real = errors.filter((e) => !/favicon|ERR_NAME_NOT_RESOLVED|example\.com|khozhijon\.github\.io/.test(e));
+    if (real.length) throw new Error(real.join(" | "));
+  });
+} catch {
+  /* already logged */
+} finally {
+  await browser.close();
+  console.log(JSON.stringify({ ok: results.every((r) => r.ok) && results.length >= 11, steps: results.length }));
+}

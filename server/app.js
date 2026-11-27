@@ -1,0 +1,273 @@
+// Second Opinion server: a thin, careful layer over the Clothsy AI SDK.
+// The API key lives here only; the browser never sees it.
+
+import { readFile, stat } from "node:fs/promises";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Clothsy, ClothsyError } from "clothsy-ai";
+import { adviceFor } from "./advice.js";
+import { Guard, coded } from "./guard.js";
+import { createMockClothsy } from "./mock-clothsy.js";
+
+const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const PUBLIC = join(ROOT, "public");
+const MAX_BODY = 6 * 1024 * 1024;
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
+};
+
+export function createApp(env = process.env) {
+  const mockMode = env.CLOTHSY_MOCK === "1" || !env.CLOTHSY_API_KEY;
+  const mock = mockMode
+    ? createMockClothsy({
+        minMs: Number(env.MOCK_MIN_MS ?? 7000),
+        maxMs: Number(env.MOCK_MAX_MS ?? 15000),
+        credits: Number(env.MOCK_CREDITS ?? 100),
+      })
+    : null;
+  const clothsy = new Clothsy({
+    apiKey: mockMode ? "mock_key" : env.CLOTHSY_API_KEY,
+    fetch: mock ? mock.fetch : undefined,
+    maxRetries: 2,
+  });
+  const guard = new Guard({
+    perVisitor: Number(env.VISITOR_DAILY ?? 4),
+    floor: Number(env.CREDIT_FLOOR ?? 8),
+  });
+  const origins = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const started = Date.now();
+
+  // Credits are read at most once a minute.
+  let creditCache = { at: 0, value: null };
+  async function credits() {
+    if (Date.now() - creditCache.at < 60_000 && creditCache.value !== null) return creditCache.value;
+    try {
+      creditCache = { at: Date.now(), value: await clothsy.account.credits() };
+    } catch {
+      creditCache = { at: Date.now(), value: creditCache.value };
+    }
+    return creditCache.value;
+  }
+  const spend = () => {
+    if (typeof creditCache.value === "number") creditCache.value -= 1;
+  };
+
+  // Shop garments are uploaded once and their image ids reused for 23 h.
+  const shopIds = new Map(); // shopId -> { id, until }
+  let catalog = null;
+  async function loadCatalog() {
+    if (!catalog) catalog = JSON.parse(await readFile(join(PUBLIC, "shop", "catalog.json"), "utf8"));
+    return catalog;
+  }
+  async function shopGarment(shopId) {
+    const cat = await loadCatalog();
+    const item = cat.items.find((i) => i.id === shopId);
+    if (!item) throw coded("GARMENT_REJECTED", 422);
+    const cached = shopIds.get(shopId);
+    if (cached && cached.until > Date.now()) return { item, imageId: cached.id };
+    const file = join(PUBLIC, item.image);
+    const bytes = await readFile(file);
+    const type = extname(file) === ".png" ? "image/png" : "image/jpeg";
+    const up = await clothsy.images.upload(bytes, { contentType: type, filename: `${shopId}${extname(file)}` });
+    shopIds.set(shopId, { id: up.id, until: Date.now() + 23 * 3600e3 });
+    return { item, imageId: up.id };
+  }
+
+  async function handle(req, res) {
+    const url = new URL(req.url, "http://local");
+    const origin = req.headers.origin;
+    if (origin && (origins.includes(origin) || origins.includes("*"))) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Consent, X-Client-Key");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    }
+    if (req.method === "OPTIONS") return send(res, 204);
+
+    try {
+      if (url.pathname.startsWith("/api/")) return await api(req, res, url);
+      return await serveStatic(req, res, url);
+    } catch (e) {
+      return sendError(res, e);
+    }
+  }
+
+  async function api(req, res, url) {
+    const p = url.pathname;
+    const visitor = Guard.visitorId(clientIp(req), req.headers["user-agent"]);
+    res.setHeader("Cache-Control", "no-store");
+
+    if (req.method === "GET" && p === "/api/health") {
+      const c = await credits();
+      return sendJson(res, 200, {
+        ok: true,
+        engine: mockMode ? "demo" : "clothsy",
+        live: !mockMode && (c === null || c > guard.floor),
+        visitorRemaining: guard.remaining(visitor),
+        perVisitor: guard.perVisitor,
+        uptimeS: Math.round((Date.now() - started) / 1000),
+      });
+    }
+
+    if (req.method === "GET" && p === "/api/shop") return sendJson(res, 200, await loadCatalog());
+
+    if (req.method === "POST" && (p === "/api/photo" || p === "/api/garment")) {
+      if (p === "/api/photo" && req.headers["x-consent"] !== "adult-own-photo-agreed") throw coded("CONSENT_REQUIRED", 403);
+      const type = String(req.headers["content-type"] || "").split(";")[0];
+      if (!/^image\/(jpeg|png)$/.test(type)) throw coded("UNSUPPORTED_IMAGE", 400);
+      const bytes = await readBody(req);
+      if (!bytes.length) throw coded("UNSUPPORTED_IMAGE", 400);
+      const up = await clothsy.images.upload(bytes, { contentType: type });
+      return sendJson(res, 201, { imageId: up.id, expiresAt: up.expiresAt });
+    }
+
+    if (req.method === "POST" && p === "/api/tryons") {
+      const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+      if (body.consent !== true) throw coded("CONSENT_REQUIRED", 403);
+      if (typeof body.personImageId !== "string" || !body.personImageId) throw coded("INVALID_IMAGE_ID", 400);
+      const clientKey = String(body.clientKey || "");
+      if (!/^[A-Za-z0-9_-]{8,100}$/.test(clientKey)) throw coded("MISSING_IDEMPOTENCY_KEY", 400);
+
+      guard.check(visitor, mockMode ? null : await credits());
+
+      let garment;
+      let title = String(body.title || "").slice(0, 120);
+      const g = body.garment || {};
+      if (g.shopId) {
+        const { item, imageId } = await shopGarment(String(g.shopId));
+        garment = { imageId };
+        title = item.title;
+      } else if (g.imageId) {
+        garment = { imageId: String(g.imageId) };
+      } else if (g.url) {
+        const u = String(g.url);
+        if (!/^https:\/\//i.test(u)) throw coded("INVALID_IMAGE_URL", 400);
+        garment = { url: u };
+      } else {
+        throw coded("GARMENT_REJECTED", 422);
+      }
+
+      const wait = guard.reserveStart();
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      const t = await clothsy.tryons.create({
+        person: { imageId: body.personImageId },
+        garment,
+        title: title || undefined,
+        consent: true,
+        // One key per shopper click: a retried request never starts (or charges) twice.
+        idempotencyKey: `so_${clientKey}`,
+      });
+      guard.charge(visitor, t.id);
+      spend();
+      return sendJson(res, 202, { id: t.id, status: t.status, queuedMs: wait, title });
+    }
+
+    const m = p.match(/^\/api\/tryons\/([A-Za-z0-9-]{8,80})$/);
+    if (req.method === "GET" && m) {
+      const t = await clothsy.tryons.retrieve(m[1]);
+      if (t.status === "failed") guard.refund(t.id);
+      return sendJson(res, 200, {
+        id: t.id,
+        status: t.status,
+        resultUrl: t.resultUrl,
+        message: t.message || null,
+      });
+    }
+
+    const mr = p.match(/^\/api\/mock-result\/([A-Za-z0-9-]+)\.svg$/);
+    if (mock && req.method === "GET" && mr) {
+      const svg = mock.renderResult(mr[1]);
+      if (!svg) return sendJson(res, 404, { error: adviceFor("NOT_FOUND") });
+      res.setHeader("Cache-Control", "private, max-age=86400");
+      return send(res, 200, svg, "image/svg+xml");
+    }
+
+    return sendJson(res, 404, { error: adviceFor("NOT_FOUND", "No such endpoint.") });
+  }
+
+  async function serveStatic(req, res, url) {
+    if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405);
+    let rel = decodeURIComponent(url.pathname);
+    if (rel.endsWith("/")) rel += "index.html";
+    const file = normalize(join(PUBLIC, rel));
+    if (!file.startsWith(PUBLIC + sep)) return send(res, 403);
+    if (file.includes(`${sep}private${sep}`)) return send(res, 404);
+    try {
+      const s = await stat(file);
+      if (!s.isFile()) return send(res, 404);
+      const type = TYPES[extname(file).toLowerCase()] || "application/octet-stream";
+      res.setHeader("Cache-Control", extname(file) === ".html" ? "no-cache" : "public, max-age=300");
+      return send(res, 200, req.method === "HEAD" ? "" : await readFile(file), type);
+    } catch {
+      return send(res, 404, "Not found", "text/plain");
+    }
+  }
+
+  return { handle, guard, mockMode, clothsy };
+}
+
+function clientIp(req) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return fwd || req.socket?.remoteAddress || "unknown";
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(coded("IMAGE_TOO_LARGE", 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function send(res, status, body = "", type) {
+  if (type) res.setHeader("Content-Type", type);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.writeHead(status);
+  res.end(body);
+}
+
+function sendJson(res, status, obj) {
+  send(res, status, JSON.stringify(obj), "application/json; charset=utf-8");
+}
+
+function sendError(res, e) {
+  let code = e?.code;
+  let status = e?.status;
+  if (e instanceof ClothsyError) {
+    if (e.name === "ConnectionError") code = "CONNECTION_ERROR";
+    status = e.status || 502;
+  } else if (e instanceof SyntaxError) {
+    code = "INVALID_REQUEST";
+    status = 400;
+  }
+  if (!status) {
+    console.error("[second-opinion] unexpected error:", e);
+    status = 500;
+    code = "INTERNAL_ERROR";
+  }
+  if (e?.retryAfter) res.setHeader("Retry-After", String(e.retryAfter));
+  sendJson(res, status, { error: adviceFor(code, code === "INVALID_REQUEST" ? "The request was not valid." : undefined) });
+}

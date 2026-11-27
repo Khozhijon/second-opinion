@@ -1,0 +1,781 @@
+import { api, absoluteUrl, ApiError } from "./lib/api.js";
+import { prepareImage } from "./lib/photo.js";
+import { decode, linkTo, shareLink } from "./lib/share.js";
+
+// ---------------------------------------------------------------- state ----
+
+const MAX_RAIL = 4;
+const POLL_MS = 2500;
+const GIVE_UP_MS = 4 * 60_000;
+const KEY = "second-opinion:v1";
+
+const blank = () => ({
+  consent: false,
+  photo: null, // { preview, imageId, expiresAt, nonce }
+  rail: [], // { key, source: shop|url|upload, shopId?, url?, imageId?, title, thumb, price? }
+  looks: {}, // key -> { status, id, resultUrl, startedAt, ms, advice, attempt, queuedMs }
+  decisions: {}, // key -> keep|maybe|skip
+  votes: [], // { from, at, items: { key: { v: 1|-1, tags: [] } }, note }
+  name: "",
+});
+
+let state = load();
+let health = null;
+let shop = null;
+
+function load() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(KEY));
+    if (s && typeof s === "object") return { ...blank(), ...s };
+  } catch {
+    /* ignore */
+  }
+  return blank();
+}
+function save() {
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(state));
+  } catch {
+    /* storage full: keep going in memory */
+  }
+}
+function photoExpired() {
+  return state.photo?.expiresAt && Date.parse(state.photo.expiresAt) < Date.now() + 60_000;
+}
+
+// -------------------------------------------------------------- helpers ----
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const view = () => $("#view");
+const h = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const rid = (n = 10) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+const secs = (ms) => (ms / 1000).toFixed(1);
+const money = (n) => (typeof n === "number" ? `$${n.toFixed(0)}` : "");
+
+function toast(msg, ms = 3200) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), ms);
+}
+
+function adviceBox(a) {
+  if (!a) return "";
+  return `<div class="advice" role="alert"><strong>${h(a.title)}</strong><span>${h(a.fix)}</span></div>`;
+}
+
+function go(route) {
+  if (location.hash === `#${route}`) render();
+  else location.hash = route;
+}
+
+// --------------------------------------------------------------- router ----
+
+const STEPS = [
+  ["/photo", "Photo"],
+  ["/rail", "Rail"],
+  ["/fit", "Fitting room"],
+  ["/decide", "Decide"],
+];
+
+function route() {
+  const raw = location.hash.replace(/^#/, "") || "/";
+  const [path, query = ""] = raw.split("?");
+  return { path, params: new URLSearchParams(query) };
+}
+
+async function render() {
+  const { path, params } = route();
+  stopFittingLoop();
+  renderSteps(path);
+  const v = view();
+  v.className = "";
+  if (path.startsWith("/friend/")) return renderFriend(path.slice(8));
+  if (path.startsWith("/reply/")) return renderReply(path.slice(7));
+  switch (path) {
+    case "/start":
+      return startFromParams(params);
+    case "/photo":
+      return renderPhoto();
+    case "/rail":
+      return state.photo?.imageId ? renderRail() : go("/photo");
+    case "/fit":
+      return state.rail.length ? renderFit() : go("/rail");
+    case "/decide":
+      return Object.values(state.looks).some((l) => l.status === "success") ? renderDecide() : go("/fit");
+    case "/samples":
+      return renderSamples();
+    default:
+      return renderHome();
+  }
+}
+
+function renderSteps(path) {
+  const nav = $("#steps");
+  const idx = STEPS.findIndex(([p]) => p === path);
+  if (idx < 0) {
+    nav.innerHTML = "";
+    return;
+  }
+  const can = [true, !!state.photo?.imageId, state.rail.length > 0, Object.values(state.looks).some((l) => l.status === "success")];
+  nav.innerHTML = STEPS.map(([p, label], i) => {
+    const cls = i === idx ? "on" : i < idx ? "done" : "";
+    const inner = `<span class="n">${i + 1}</span><span class="l">${label}</span>`;
+    return can[i] && i !== idx ? `<a class="${cls}" href="#${p}">${inner}</a>` : `<span class="${cls}" ${i === idx ? 'aria-current="step"' : ""}>${inner}</span>`;
+  }).join("");
+}
+
+window.addEventListener("hashchange", () => {
+  render();
+  view().focus({ preventScroll: true });
+  window.scrollTo({ top: 0 });
+});
+
+// --------------------------------------------------------------- health ----
+
+async function refreshHealth() {
+  const el = $("#engine");
+  try {
+    health = await api.health();
+    if (health.engine === "demo") {
+      el.textContent = "Demo engine · not real try-ons";
+      el.className = "engine demo";
+    } else if (!health.live) {
+      el.textContent = "Live try-ons paused · samples open";
+      el.className = "engine paused";
+    } else {
+      el.textContent = `Live · Clothsy AI · ${health.visitorRemaining} of ${health.perVisitor} try-ons left today`;
+      el.className = "engine live";
+    }
+  } catch {
+    el.textContent = "Waking the fitting room…";
+    el.className = "engine waking";
+    setTimeout(refreshHealth, 4000);
+  }
+}
+
+// ----------------------------------------------------------------- home ----
+
+function renderHome() {
+  view().innerHTML = `
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">Virtual fitting room · powered by Clothsy AI</p>
+      <h1>Try the whole cart on.<br>Then get a second opinion.</h1>
+      <p class="lede">Most clothes that go back go back because they didn't look right. Add one photo, put up to four pieces on your rail, see every look side by side, and ask a friend before you pay.</p>
+      <div class="cta-row">
+        <a class="btn primary" href="#/photo">Start with one photo</a>
+        <a class="btn ghost" href="#/samples">See sample looks</a>
+      </div>
+      <p class="fine">Adults only. Your photo is used for try-ons and nothing else. <a href="privacy.html">How we handle it</a>.</p>
+    </div>
+    <ol class="how">
+      <li><span>1</span><div><strong>One photo, once</strong><p>Uploaded a single time and reused for every piece, so each look starts fast.</p></div></li>
+      <li><span>2</span><div><strong>A rail, not a single item</strong><p>Pick up to four pieces from the shop, or paste any product image from any store.</p></div></li>
+      <li><span>3</span><div><strong>Compare, then decide</strong><p>Before-and-after for every look. Keep, maybe or skip.</p></div></li>
+      <li><span>4</span><div><strong>Ask a friend</strong><p>A private link with your looks. Their votes come back to you. Nothing is stored on our server.</p></div></li>
+    </ol>
+  </section>
+  <section class="band">
+    <div><h2>For shoppers</h2><p>Decide between pieces the way you would in a fitting room, with someone you trust weighing in.</p></div>
+    <div><h2>For stores</h2><p>One script tag adds "Try it on + ask a friend" to any product page. <a href="store/">See the demo store</a>.</p></div>
+    <div><h2>For the planet</h2><p>Every "skip" before checkout is a parcel that never ships twice.</p></div>
+  </section>`;
+}
+
+// ---------------------------------------------------------------- photo ----
+
+function renderPhoto(advice) {
+  const p = state.photo;
+  view().innerHTML = `
+  <section class="step">
+    <header class="step-head">
+      <h1>Your photo</h1>
+      <p>One clear, full-length photo of you. It is uploaded once and reused for every piece on your rail.</p>
+    </header>
+    ${adviceBox(advice)}
+    <div class="photo-grid">
+      <div class="card consent ${state.consent ? "ok" : ""}">
+        <label class="check">
+          <input type="checkbox" id="consent" ${state.consent ? "checked" : ""}>
+          <span>I'm 18 or older. This is a photo of me (or of an adult who agreed to this), and I agree to it being sent to <strong>Clothsy AI</strong> to make try-on previews.</span>
+        </label>
+        <p class="fine">Photos are re-encoded in your browser first (location data is removed), used only for try-ons, and deleted by Clothsy within 35 days. <a href="privacy.html">Privacy</a></p>
+        <div class="pickers">
+          <label class="btn primary file ${state.consent ? "" : "disabled"}">
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic" id="pick" ${state.consent ? "" : "disabled"}>
+            ${p ? "Choose a different photo" : "Choose a photo"}
+          </label>
+          <label class="btn ghost file only-touch ${state.consent ? "" : "disabled"}">
+            <input type="file" accept="image/*" capture="user" id="snap" ${state.consent ? "" : "disabled"}>
+            Take a photo
+          </label>
+        </div>
+        <div id="photo-status" class="status" aria-live="polite"></div>
+      </div>
+      <figure class="card portrait ${p ? "" : "empty"}">
+        ${p ? `<img src="${p.preview}" alt="Your photo">` : `<div class="silhouette" aria-hidden="true"></div><figcaption>Full length · facing the camera · plain background · good light</figcaption>`}
+      </figure>
+    </div>
+    <div class="step-foot">
+      <a class="btn ghost" href="#/">Back</a>
+      <a class="btn primary ${p?.imageId && !photoExpired() ? "" : "disabled"}" href="#/rail" id="next" ${p?.imageId ? "" : 'aria-disabled="true"'}>Build your rail →</a>
+    </div>
+  </section>`;
+
+  $("#consent").addEventListener("change", (e) => {
+    state.consent = e.target.checked;
+    if (!state.consent) state.photo = null;
+    save();
+    renderPhoto();
+  });
+  for (const id of ["pick", "snap"]) $(`#${id}`)?.addEventListener("change", (e) => usePhoto(e.target.files?.[0]));
+  if (photoExpired()) $("#photo-status").innerHTML = adviceBox({ title: "Your photo has expired", fix: "Photos are kept for 24 hours. Choose it again to continue." });
+}
+
+async function usePhoto(file) {
+  if (!file) return;
+  const status = $("#photo-status");
+  status.innerHTML = `<span class="spinner"></span> Preparing your photo…`;
+  try {
+    const img = await prepareImage(file);
+    $(".portrait").classList.remove("empty");
+    $(".portrait").innerHTML = `<img src="${img.preview}" alt="Your photo">`;
+    status.innerHTML = `<span class="spinner"></span> Uploading once to the fitting room…`;
+    const up = await api.uploadPhoto(img.blob);
+    state.photo = { preview: img.preview, imageId: up.imageId, expiresAt: up.expiresAt, nonce: rid(6) };
+    // A new photo means new looks.
+    state.looks = {};
+    state.decisions = {};
+    state.votes = [];
+    save();
+    renderPhoto();
+    $("#photo-status").innerHTML =
+      `<span class="ok">✓ Ready. Your photo is on file for 24 hours.</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
+  } catch (e) {
+    status.innerHTML = adviceBox(e instanceof ApiError ? e.advice : { title: "That photo didn't work", fix: e.message });
+  }
+}
+
+// ----------------------------------------------------------------- rail ----
+
+async function loadShop() {
+  if (!shop) shop = await api.shop().catch(() => ({ items: [] }));
+  return shop;
+}
+
+function startFromParams(params) {
+  const g = params.get("g");
+  if (g && /^https:\/\//.test(g) && !state.rail.some((r) => r.url === g) && state.rail.length < MAX_RAIL) {
+    state.rail.push({ key: rid(), source: "url", url: g, title: (params.get("t") || "Product").slice(0, 120), thumb: g, price: Number(params.get("p")) || undefined });
+    save();
+    toast("Added to your rail from the store.");
+  }
+  go(state.photo?.imageId && !photoExpired() ? "/rail" : "/photo");
+}
+
+async function renderRail(advice) {
+  const cat = await loadShop();
+  const inRail = new Set(state.rail.filter((r) => r.shopId).map((r) => r.shopId));
+  const full = state.rail.length >= MAX_RAIL;
+  view().innerHTML = `
+  <section class="step">
+    <header class="step-head">
+      <h1>Build your rail</h1>
+      <p>Up to ${MAX_RAIL} pieces you're deciding between. Pick from the shop, or bring a product from any store.</p>
+    </header>
+    ${adviceBox(advice)}
+    <div class="rail" aria-label="Your rail">
+      ${Array.from({ length: MAX_RAIL }, (_, i) => {
+        const r = state.rail[i];
+        if (!r) return `<div class="rail-slot empty"><span>${i + 1}</span></div>`;
+        return `<div class="rail-slot">
+          <img src="${h(r.thumb)}" alt="" loading="lazy">
+          <div><strong>${h(r.title)}</strong><small>${r.source === "shop" ? "From the shop" : r.source === "url" ? "From a store link" : "Your upload"}${r.price ? " · " + money(r.price) : ""}</small></div>
+          <button class="x" data-remove="${r.key}" aria-label="Remove ${h(r.title)}">×</button>
+        </div>`;
+      }).join("")}
+    </div>
+    <div class="step-foot sticky">
+      <a class="btn ghost" href="#/photo">← Photo</a>
+      <span class="count">${state.rail.length} of ${MAX_RAIL} on your rail</span>
+      <a class="btn primary ${state.rail.length ? "" : "disabled"}" href="#/fit" ${state.rail.length ? "" : 'aria-disabled="true"'}>Try ${state.rail.length || ""} on →</a>
+    </div>
+
+    <h2 class="section">The shop</h2>
+    <div class="shop">
+      ${cat.items.map((it) => `
+        <article class="product">
+          <div class="pimg"><img src="${h(it.image)}" alt="${h(it.title)}" loading="lazy"></div>
+          <div class="pmeta"><strong>${h(it.title)}</strong><span>${h(it.category)} · ${money(it.price)}</span></div>
+          <button class="btn small ${inRail.has(it.id) ? "on" : ""}" data-shop="${h(it.id)}" ${!inRail.has(it.id) && full ? "disabled" : ""}>${inRail.has(it.id) ? "On your rail ✓" : "Add to rail"}</button>
+        </article>`).join("") || `<p class="fine">The shop is empty right now. Add a product from any store below.</p>`}
+    </div>
+
+    <h2 class="section">From any store</h2>
+    <div class="bring">
+      <form class="card" id="by-url">
+        <h3>Paste a product image link</h3>
+        <label>Image link <input name="url" type="url" required placeholder="https://store.example.com/images/dress.jpg" inputmode="url"></label>
+        <label>What is it? <input name="title" required maxlength="120" placeholder="e.g. Linen midi dress"></label>
+        <button class="btn" ${full ? "disabled" : ""}>Add to rail</button>
+        <p class="fine">Right-click the product photo on a store page → "Copy image address". Single garments on a plain background work best.</p>
+      </form>
+      <form class="card" id="by-file">
+        <h3>Upload a product photo</h3>
+        <label>Photo <input name="file" type="file" accept="image/*" required></label>
+        <label>What is it? <input name="title" required maxlength="120" placeholder="e.g. Wool overcoat"></label>
+        <button class="btn" ${full ? "disabled" : ""}>Add to rail</button>
+        <p class="fine">Only use product photos you have the right to use. No photos of other people.</p>
+      </form>
+    </div>
+  </section>`;
+
+  $$("[data-remove]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const key = b.dataset.remove;
+      state.rail = state.rail.filter((r) => r.key !== key);
+      delete state.looks[key];
+      delete state.decisions[key];
+      save();
+      renderRail();
+    }),
+  );
+  $$("[data-shop]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const it = cat.items.find((i) => i.id === b.dataset.shop);
+      const existing = state.rail.find((r) => r.shopId === it.id);
+      if (existing) state.rail = state.rail.filter((r) => r !== existing);
+      else if (state.rail.length < MAX_RAIL) state.rail.push({ key: rid(), source: "shop", shopId: it.id, title: it.title, thumb: it.image, price: it.price });
+      save();
+      renderRail();
+    }),
+  );
+  $("#by-url").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const url = String(f.get("url")).trim();
+    if (!/^https:\/\//i.test(url)) return renderRail({ title: "That link won't work", fix: "The link must start with https://" });
+    state.rail.push({ key: rid(), source: "url", url, title: String(f.get("title")).trim(), thumb: url });
+    save();
+    renderRail();
+  });
+  $("#by-file").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const btn = e.target.querySelector("button");
+    btn.disabled = true;
+    btn.textContent = "Uploading…";
+    try {
+      const img = await prepareImage(f.get("file"));
+      const up = await api.uploadGarment(img.blob);
+      state.rail.push({ key: rid(), source: "upload", imageId: up.imageId, title: String(f.get("title")).trim(), thumb: img.preview });
+      save();
+      renderRail();
+    } catch (err) {
+      renderRail(err instanceof ApiError ? err.advice : { title: "That photo didn't work", fix: err.message });
+    }
+  });
+}
+
+// -------------------------------------------------------- fitting room ----
+
+let loop = null;
+let ticker = null;
+
+function stopFittingLoop() {
+  clearInterval(loop);
+  clearInterval(ticker);
+  loop = ticker = null;
+}
+
+function renderFit() {
+  if (photoExpired()) return renderPhoto({ title: "Your photo has expired", fix: "Photos are kept for 24 hours. Add it again and your rail will still be here." });
+  view().innerHTML = `
+  <section class="step">
+    <header class="step-head">
+      <h1>Fitting room</h1>
+      <p id="fit-summary" aria-live="polite"></p>
+    </header>
+    <div class="fit-grid" id="fit-grid"></div>
+    <div class="step-foot sticky">
+      <a class="btn ghost" href="#/rail">← Rail</a>
+      <span class="count" id="fit-count"></span>
+      <a class="btn primary disabled" href="#/decide" id="to-decide" aria-disabled="true">Compare &amp; decide →</a>
+    </div>
+  </section>`;
+  drawFit();
+  for (const r of state.rail) {
+    const l = state.looks[r.key];
+    if (!l || l.status === "idle") startLook(r);
+  }
+  loop = setInterval(pollAll, POLL_MS);
+  ticker = setInterval(tickTimers, 100);
+}
+
+function drawFit() {
+  const grid = $("#fit-grid");
+  if (!grid) return;
+  grid.innerHTML = state.rail
+    .map((r) => {
+      const l = state.looks[r.key] || { status: "idle" };
+      let body;
+      if (l.status === "success") {
+        body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="AI-generated try-on of you wearing the ${h(r.title)}" loading="lazy"><figcaption>AI-generated try-on · real fit may differ</figcaption></figure>
+          <p class="time done">Ready in ${secs(l.ms)} s</p>`;
+      } else if (l.status === "failed" || l.status === "error") {
+        body = `<div class="look placeholder"><img src="${h(r.thumb)}" alt="" class="ghost-garment"></div>
+          ${adviceBox(l.advice)}
+          ${l.advice?.step === "photo" ? `<a class="btn small" href="#/photo">Change photo</a>` : l.advice?.step === "rail" ? `<a class="btn small" href="#/rail">Change piece</a>` : l.advice?.step === "samples" ? `<a class="btn small" href="#/samples">See sample looks</a>` : `<button class="btn small" data-retry="${r.key}">Try again</button>`}`;
+      } else {
+        const label = l.status === "starting" ? (l.queued ? "In the queue…" : "Starting…") : l.status === "pending" ? "Fitting…" : "Waiting…";
+        body = `<div class="look placeholder working"><img src="${h(r.thumb)}" alt="" class="ghost-garment"><div class="shimmer"></div></div>
+          <p class="time"><span class="spinner"></span> ${label} <span data-timer="${r.key}">${l.startedAt ? secs(Date.now() - l.startedAt) : "0.0"}</span> s</p>`;
+      }
+      return `<article class="fit-card" data-key="${r.key}"><header><img src="${h(r.thumb)}" alt=""><div><strong>${h(r.title)}</strong>${r.price ? `<small>${money(r.price)}</small>` : ""}</div></header>${body}</article>`;
+    })
+    .join("");
+  $$("[data-retry]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const r = state.rail.find((x) => x.key === b.dataset.retry);
+      const prev = state.looks[r.key];
+      startLook(r, (prev?.attempt || 0) + 1);
+    }),
+  );
+  const looks = state.rail.map((r) => state.looks[r.key]).filter(Boolean);
+  const done = looks.filter((l) => l.status === "success");
+  const working = looks.filter((l) => l.status === "starting" || l.status === "pending").length;
+  const avg = done.length ? done.reduce((s, l) => s + l.ms, 0) / done.length : 0;
+  $("#fit-summary").textContent = working
+    ? `Trying on ${state.rail.length} piece${state.rail.length > 1 ? "s" : ""}. Each look usually takes 10–30 seconds; they run side by side.`
+    : done.length
+      ? `${done.length} of ${state.rail.length} looks ready · average ${secs(avg)} s per look.`
+      : "Your looks will appear here.";
+  $("#fit-count").textContent = `${done.length} of ${state.rail.length} ready`;
+  const next = $("#to-decide");
+  if (done.length) {
+    next.classList.remove("disabled");
+    next.removeAttribute("aria-disabled");
+  }
+}
+
+function tickTimers() {
+  for (const el of $$("[data-timer]")) {
+    const l = state.looks[el.dataset.timer];
+    if (l?.startedAt) el.textContent = secs(Date.now() - l.startedAt);
+  }
+}
+
+async function startLook(r, attempt = 0) {
+  const look = (state.looks[r.key] = { status: "starting", startedAt: Date.now(), attempt, queued: false });
+  save();
+  drawFit();
+  const garment = r.source === "shop" ? { shopId: r.shopId } : r.source === "upload" ? { imageId: r.imageId } : { url: r.url };
+  const clientKey = `${state.photo.nonce}_${r.key}_${attempt}`;
+  const queueHint = setTimeout(() => {
+    look.queued = true;
+    drawFit();
+  }, 2500);
+  for (let tries = 0; ; tries++) {
+    try {
+      const t = await api.startTryOn({ personImageId: state.photo.imageId, garment, title: r.title, clientKey });
+      Object.assign(look, { status: "pending", id: t.id, queuedMs: t.queuedMs });
+      break;
+    } catch (e) {
+      const a = e instanceof ApiError ? e.advice : { title: "Something went wrong", fix: String(e.message), retry: true };
+      // Same clientKey on retry: the server and Clothsy treat it as the same try-on.
+      if (a.retry && tries < 2) {
+        await new Promise((res) => setTimeout(res, (e.retryAfter || 2 ** tries * 2) * 1000));
+        continue;
+      }
+      Object.assign(look, { status: "error", advice: a });
+      if (a.step === "photo" && a.code === "INVALID_IMAGE_ID") state.photo.expiresAt = new Date(0).toISOString();
+      break;
+    }
+  }
+  clearTimeout(queueHint);
+  save();
+  drawFit();
+  refreshHealth();
+}
+
+async function pollAll() {
+  const pending = state.rail.map((r) => [r, state.looks[r.key]]).filter(([, l]) => l?.status === "pending" && l.id);
+  if (!pending.length) return;
+  let changed = false;
+  for (const [, l] of pending) {
+    try {
+      const t = await api.getTryOn(l.id);
+      if (t.status === "success") {
+        Object.assign(l, { status: "success", resultUrl: t.resultUrl, ms: Date.now() - l.startedAt });
+        changed = true;
+      } else if (t.status === "failed") {
+        Object.assign(l, { status: "failed", advice: { title: "That look didn't finish", fix: t.message || "Your credit was returned. Try again, or try a different photo or piece.", retry: true } });
+        changed = true;
+      } else if (Date.now() - l.startedAt > GIVE_UP_MS) {
+        Object.assign(l, { status: "error", advice: { title: "This one is taking too long", fix: "Try again in a minute.", retry: true } });
+        changed = true;
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        Object.assign(l, { status: "error", advice: { title: "We lost track of this look", fix: "Try again.", retry: true } });
+        changed = true;
+      }
+      /* other errors: keep polling */
+    }
+  }
+  if (changed) {
+    save();
+    drawFit();
+    const allDone = state.rail.every((r) => ["success", "failed", "error"].includes(state.looks[r.key]?.status));
+    if (allDone && state.rail.some((r) => state.looks[r.key]?.status === "success")) toast("Your looks are ready. Compare them side by side.");
+  }
+}
+
+// --------------------------------------------------------------- decide ----
+
+let current = null;
+
+function readyLooks() {
+  return state.rail.filter((r) => state.looks[r.key]?.status === "success");
+}
+
+function voteTally(key) {
+  let up = 0;
+  let down = 0;
+  const tags = {};
+  const notes = [];
+  for (const v of state.votes) {
+    const it = v.items?.[key];
+    if (!it) continue;
+    if (it.v > 0) up++;
+    if (it.v < 0) down++;
+    for (const t of it.tags || []) tags[t] = (tags[t] || 0) + 1;
+  }
+  for (const v of state.votes) if (v.note) notes.push(`${v.from || "Friend"}: ${v.note}`);
+  return { up, down, tags, notes };
+}
+
+function renderDecide() {
+  const ready = readyLooks();
+  if (!current || !ready.some((r) => r.key === current)) current = ready[0].key;
+  const r = ready.find((x) => x.key === current);
+  const l = state.looks[r.key];
+  const tally = voteTally(r.key);
+  const kept = state.rail.filter((x) => state.decisions[x.key] === "keep");
+  const skipped = state.rail.filter((x) => state.decisions[x.key] === "skip");
+  const keptTotal = kept.reduce((s, x) => s + (x.price || 0), 0);
+  const notes = [...new Set(state.votes.filter((v) => v.note).map((v) => `${v.from || "Friend"}: ${v.note}`))];
+
+  view().innerHTML = `
+  <section class="step decide">
+    <header class="step-head">
+      <h1>Compare &amp; decide</h1>
+      <p>Drag across the photo to see before and after. Mark each piece, then ask a friend.</p>
+    </header>
+    <div class="decide-grid">
+      <div class="viewer">
+        <div class="compare" id="compare" style="--pos:50%">
+          <img class="before" src="${state.photo.preview}" alt="Your original photo">
+          <img class="after" src="${h(absoluteUrl(l.resultUrl))}" alt="AI-generated try-on of you wearing the ${h(r.title)}">
+          <div class="handle" aria-hidden="true"></div>
+          <span class="tag-l">Before</span><span class="tag-r">After · AI</span>
+          <input type="range" min="0" max="100" value="50" id="slider" aria-label="Before and after comparison">
+        </div>
+        <p class="caption">AI-generated try-on of the <strong>${h(r.title)}</strong> · made in ${secs(l.ms)} s · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
+        <div class="verdict" role="group" aria-label="Your decision for ${h(r.title)}">
+          ${["keep", "maybe", "skip"].map((d) => `<button class="btn ${d} ${state.decisions[r.key] === d ? "on" : ""}" data-decide="${d}" aria-pressed="${state.decisions[r.key] === d}">${{ keep: "Keep", maybe: "Maybe", skip: "Skip" }[d]}</button>`).join("")}
+        </div>
+        ${tally.up + tally.down ? `<p class="votes"><strong>Friends:</strong> 👍 ${tally.up} · 👎 ${tally.down}${Object.keys(tally.tags).length ? " · " + Object.entries(tally.tags).map(([t, n]) => `${h(t)} ×${n}`).join(", ") : ""}</p>` : ""}
+      </div>
+      <aside class="side">
+        <div class="thumbs" role="list">
+          ${ready.map((x) => {
+            const d = state.decisions[x.key];
+            const t = voteTally(x.key);
+            return `<button role="listitem" class="thumb ${x.key === current ? "on" : ""}" data-look="${x.key}">
+              <img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="">
+              <span><strong>${h(x.title)}</strong><small>${d ? { keep: "✓ Keep", maybe: "? Maybe", skip: "✕ Skip" }[d] : "Undecided"}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}</small></span>
+            </button>`;
+          }).join("")}
+        </div>
+        <div class="card ask">
+          <h2>Ask a friend</h2>
+          <p>Send a private link with these ${ready.length} looks. Your friend votes and sends a link back. Nothing is stored on our server.</p>
+          <label>Your first name (optional) <input id="name" maxlength="30" value="${h(state.name)}" placeholder="e.g. Sam"></label>
+          <button class="btn primary" id="ask">Share my looks</button>
+          <p class="fine">Anyone with the link can see these looks until the images expire (24 hours).</p>
+          <div id="ask-out"></div>
+        </div>
+        ${notes.length ? `<div class="card notes"><h3>Notes from friends</h3>${notes.map((n) => `<p>${h(n)}</p>`).join("")}</div>` : ""}
+        <div class="card summary">
+          <h2>Your decision</h2>
+          <p><strong>Keeping ${kept.length}</strong>${keptTotal ? ` · ${money(keptTotal)}` : ""}${kept.length ? `: ${kept.map((x) => h(x.title)).join(", ")}` : ""}</p>
+          <p><strong>${skipped.length} skipped before buying</strong>${skipped.length ? ` = ${skipped.length} return${skipped.length > 1 ? "s" : ""} that won't happen.` : "."}</p>
+          <button class="btn ghost small" id="restart">Start over</button>
+        </div>
+      </aside>
+    </div>
+  </section>`;
+
+  const cmp = $("#compare");
+  $("#slider").addEventListener("input", (e) => cmp.style.setProperty("--pos", `${e.target.value}%`));
+  $$("[data-look]").forEach((b) => b.addEventListener("click", () => { current = b.dataset.look; renderDecide(); }));
+  $$("[data-decide]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.decisions[r.key] = state.decisions[r.key] === b.dataset.decide ? undefined : b.dataset.decide;
+      save();
+      // Move on to the next undecided look.
+      const next = ready.find((x) => !state.decisions[x.key]);
+      if (state.decisions[r.key] && next) current = next.key;
+      renderDecide();
+    }),
+  );
+  $("#name").addEventListener("change", (e) => { state.name = e.target.value.trim(); save(); });
+  $("#ask").addEventListener("click", async () => {
+    state.name = $("#name").value.trim();
+    save();
+    const payload = {
+      v: 1,
+      from: state.name || undefined,
+      looks: ready.map((x) => ({ k: x.key, t: x.title, r: absoluteUrl(state.looks[x.key].resultUrl) })),
+    };
+    const url = linkTo("friend", payload);
+    const how = await shareLink(url, { title: "Second opinion?", text: `${state.name || "I"} need${state.name ? "s" : ""} your second opinion on ${ready.length} looks.` });
+    $("#ask-out").innerHTML = `<label>Your private link <input readonly value="${h(url)}" onclick="this.select()"></label>
+      <p class="fine">${how === "copied" ? "Copied. Paste it into a chat with your friend." : how === "shared" ? "Shared. Their votes come back as a link: just open it." : "Copy the link and send it to a friend."}</p>`;
+  });
+  $("#restart").addEventListener("click", () => {
+    if (!confirm("Start over? Your photo, rail and looks will be cleared from this browser.")) return;
+    state = blank();
+    save();
+    go("/");
+  });
+}
+
+// --------------------------------------------------------------- friend ----
+
+function renderFriend(data) {
+  const p = decode(data);
+  if (!p || !Array.isArray(p.looks) || !p.looks.length) {
+    view().innerHTML = `<section class="step"><h1>This link doesn't work</h1><p>It may be incomplete. Ask your friend to send it again.</p></section>`;
+    return;
+  }
+  const looks = p.looks.slice(0, MAX_RAIL).filter((l) => /^https?:\/\//.test(l.r));
+  const votes = {};
+  const TAGS = ["Colour", "Fit", "Style", "Occasion"];
+  view().className = "friend-view";
+  view().innerHTML = `
+  <section class="step">
+    <header class="step-head">
+      <p class="eyebrow">Second Opinion</p>
+      <h1>${p.from ? `${h(p.from)} wants` : "Someone wants"} your second opinion</h1>
+      <p>Which of these should they keep? Vote on each look, then send your votes back.</p>
+    </header>
+    <div class="friend-grid">
+      ${looks.map((l) => `
+        <article class="card fvote" data-k="${h(l.k)}">
+          <figure class="look"><img src="${h(l.r)}" alt="AI-generated try-on: ${h(l.t)}" loading="lazy" onerror="this.closest('figure').classList.add('gone')"><figcaption>AI-generated try-on · may differ from real fit</figcaption></figure>
+          <h3>${h(l.t)}</h3>
+          <div class="yesno" role="group" aria-label="Your vote on ${h(l.t)}">
+            <button class="btn" data-v="1" aria-pressed="false">👍 Keep it</button>
+            <button class="btn" data-v="-1" aria-pressed="false">👎 Skip it</button>
+          </div>
+          <div class="chips" role="group" aria-label="Why?">${TAGS.map((t) => `<button class="chip" data-tag="${t}" aria-pressed="false">${t}</button>`).join("")}</div>
+        </article>`).join("")}
+    </div>
+    <div class="card reply">
+      <label>Your name <input id="fname" maxlength="30" placeholder="So they know who voted"></label>
+      <label>A note (optional) <input id="fnote" maxlength="140" placeholder="e.g. The green one, no question."></label>
+      <button class="btn primary" id="send">Send my votes back</button>
+      <div id="send-out"></div>
+      <p class="fine">Your votes travel inside the link you send. Nothing is stored on our server. These looks expire within 24 hours.</p>
+    </div>
+  </section>`;
+
+  $$(".fvote").forEach((card) => {
+    const k = card.dataset.k;
+    votes[k] = { v: 0, tags: [] };
+    $$("[data-v]", card).forEach((b) =>
+      b.addEventListener("click", () => {
+        votes[k].v = Number(b.dataset.v);
+        $$("[data-v]", card).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+        card.classList.toggle("yes", votes[k].v > 0);
+        card.classList.toggle("no", votes[k].v < 0);
+      }),
+    );
+    $$("[data-tag]", card).forEach((b) =>
+      b.addEventListener("click", () => {
+        const on = b.getAttribute("aria-pressed") !== "true";
+        b.setAttribute("aria-pressed", String(on));
+        const t = b.dataset.tag;
+        votes[k].tags = on ? [...votes[k].tags, t] : votes[k].tags.filter((x) => x !== t);
+      }),
+    );
+  });
+  $("#send").addEventListener("click", async () => {
+    const items = {};
+    for (const [k, v] of Object.entries(votes)) if (v.v || v.tags.length) items[k] = v;
+    if (!Object.keys(items).length) return toast("Vote on at least one look first.");
+    const reply = { v: 1, from: $("#fname").value.trim() || undefined, note: $("#fnote").value.trim() || undefined, items, titles: Object.fromEntries(looks.map((l) => [l.k, l.t])) };
+    const url = linkTo("reply", reply);
+    const how = await shareLink(url, { title: "My votes", text: "Here's my second opinion:" });
+    $("#send-out").innerHTML = `<label>Your reply link <input readonly value="${h(url)}" onclick="this.select()"></label>
+      <p class="fine">${how === "copied" ? "Copied. Paste it back into your chat." : how === "shared" ? "Sent. Thanks for helping!" : "Copy this link and send it back."}</p>`;
+  });
+}
+
+function renderReply(data) {
+  const p = decode(data);
+  if (!p || !p.items) {
+    view().innerHTML = `<section class="step"><h1>This reply link doesn't work</h1><p>It may be incomplete.</p></section>`;
+    return;
+  }
+  const known = Object.keys(p.items).filter((k) => state.rail.some((r) => r.key === k));
+  if (known.length) {
+    const sig = JSON.stringify(p);
+    if (!state.votes.some((v) => v.sig === sig)) state.votes.push({ from: p.from, note: p.note, items: p.items, at: Date.now(), sig });
+    save();
+    toast(`${p.from || "Your friend"}'s votes are in.`);
+    history.replaceState(null, "", "#/decide");
+    return render();
+  }
+  // Opened on a different device: show the votes on their own.
+  view().innerHTML = `
+  <section class="step">
+    <header class="step-head"><h1>${h(p.from || "Your friend")}'s votes</h1>
+    <p>Open this link on the device where you made your looks to see the votes next to them.</p></header>
+    <div class="card"><ul class="plain">${Object.entries(p.items).map(([k, v]) => `<li>${v.v > 0 ? "👍" : v.v < 0 ? "👎" : "·"} <strong>${h(p.titles?.[k] || "A look")}</strong>${v.tags?.length ? ` (${v.tags.map(h).join(", ")})` : ""}</li>`).join("")}</ul>
+    ${p.note ? `<p>“${h(p.note)}”</p>` : ""}</div>
+  </section>`;
+}
+
+// -------------------------------------------------------------- samples ----
+
+async function renderSamples() {
+  const data = await fetch("samples/samples.json").then((r) => r.json()).catch(() => ({ items: [] }));
+  view().innerHTML = `
+  <section class="step">
+    <header class="step-head">
+      <h1>Sample looks</h1>
+      <p>Real results from the Clothsy AI try-on API, made with the developer's own photo. Always open, even when live try-ons are paused.</p>
+    </header>
+    <div class="samples">
+      ${data.items.length ? data.items.map((s) => `
+        <figure class="card sample">
+          <div class="pair"><img src="${h(s.garment)}" alt="Product: ${h(s.title)}" class="g"><img src="${h(s.result)}" alt="AI-generated try-on: ${h(s.title)}"></div>
+          <figcaption><strong>${h(s.title)}</strong><small>AI-generated · made in ${h(s.seconds)} s</small></figcaption>
+        </figure>`).join("") : `<p class="fine">Sample looks are being prepared.</p>`}
+    </div>
+    <div class="step-foot"><a class="btn primary" href="#/photo">Try your own →</a></div>
+  </section>`;
+}
+
+// ----------------------------------------------------------------- boot ----
+
+refreshHealth();
+render();
+// Expose a small hook for the automated QA script.
+window.__so = { state: () => state, health: () => health };

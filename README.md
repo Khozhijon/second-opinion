@@ -1,0 +1,89 @@
+# Second Opinion
+
+**Try your whole cart on with one photo, then ask a friend before you buy.**
+
+Second Opinion is a virtual fitting room built on the [Clothsy AI try-on API](https://clothsyai.fabricvton.com/docs/api). A shopper adds one photo and puts up to four pieces on a rail, from the built-in shop or from any store. They see every look side by side with a before/after slider and mark each piece Keep, Maybe or Skip. A private link lets a friend vote on the looks. The votes come back in a reply link, and nothing is stored on a server.
+
+Built for **HackTheFashion Global '26**, track **Try-On Commerce**.
+
+- Live demo: https://khozhijon.github.io/second-opinion/
+- Demo store with the one-line widget: https://khozhijon.github.io/second-opinion/store/
+- Video: _(link added at submission)_
+
+## Why
+
+Online shoppers decide between pieces, not one item at a time, and they often ask someone before buying. Without a way to compare, they guess, or they buy several versions and send most of them back. Second Opinion makes try-on a decision tool: compare the whole rail, get a second opinion, and skip the piece before checkout instead of returning it after.
+
+## How it uses the Clothsy API
+
+| What | How | Where |
+|---|---|---|
+| Official SDK | `clothsy-ai` runs on the server only; the key is in `CLOTHSY_API_KEY` and never reaches a browser | `server/app.js` |
+| Upload once | The shopper photo goes to `images.upload` once, and the `img_…` id is reused for every piece on the rail. Shop garments are uploaded once and cached for 23 h | `/api/photo`, `shopGarment()` |
+| Async + progress | `tryons.create` returns at once, and the browser polls `retrieve` every 2.5 s with a live timer and the final seconds per look | `/api/tryons`, `public/app.js` |
+| Idempotency | One key per shopper click (`photoNonce_itemKey_attempt`). Retries reuse it, so nothing starts or charges twice | `startLook()` |
+| Rate limits | A FIFO pacer keeps starts at or under 12 a minute, so a full rail from several visitors never hits `RATE_LIMITED`. The SDK honours `Retry-After` | `server/guard.js` |
+| Errors | Every API error code becomes plain advice with a next step ("use a full-length photo of just you", "save the image and upload it instead") | `server/advice.js` |
+| Product titles | The product name is always sent as `title` for better garment placement | `/api/tryons` |
+| Consent | No upload before an explicit adult-and-consent checkbox; `consent: true` is sent only then | photo step |
+| AI label | Every result is captioned "AI-generated try-on" and has matching alt text, as Clothsy's AI-label guide asks | all views |
+| Credit guard | `account.credits()` plus a per-visitor daily limit and a credit floor keep the free demo usable for everyone. Sample looks stay open when live try-ons pause | `server/guard.js` |
+
+## Run it
+
+Requires Node 20+.
+
+```bash
+npm install
+npm run dev        # demo engine: no key, no credits, clearly labelled
+```
+
+Open http://localhost:8787. The demo engine is a stand-in for the Clothsy API that the SDK talks to through its `fetch` option (`server/mock-clothsy.js`). Its "results" are labelled collages, never fake try-ons.
+
+With a real key:
+
+```bash
+CLOTHSY_API_KEY=clothsy_live_... npm start
+```
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `CLOTHSY_API_KEY` | none | Server-side key. Without it, the demo engine runs |
+| `CLOTHSY_MOCK` | | `1` forces the demo engine |
+| `PORT` | 8787 | |
+| `ALLOWED_ORIGINS` | | Comma-separated origins allowed to call the API (e.g. the GitHub Pages site) |
+| `VISITOR_DAILY` | 4 | Live try-ons per visitor per UTC day |
+| `CREDIT_FLOOR` | 8 | Live try-ons pause at this many credits left |
+
+### Tests
+
+```bash
+npm test                      # server, guard, error mapping (node:test)
+npm run dev & npm run qa      # whole shopper + friend flow in headless Chromium
+```
+
+## Add it to a store
+
+```html
+<script src="https://khozhijon.github.io/second-opinion/embed.js" defer></script>
+<div data-second-opinion
+     data-image="https://cdn.your-store.com/linen-shirt.jpg"
+     data-title="Linen camp-collar shirt"
+     data-price="58"></div>
+```
+
+The button opens Second Opinion with that product already on the rail. The store page never holds a key and never calls Clothsy.
+
+## Privacy
+
+Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once to Clothsy, which deletes them within 35 days. Result images live for 24 hours. The rail, looks and votes stay in the browser tab. Share links carry their data after the `#`, which browsers never send to a server. See [`public/privacy.html`](public/privacy.html).
+
+## Credits
+
+- Lead developer: Khozhijon. I led the project from idea to submission and directed an AI pair-programmer (Claude Code) that helped write the code, which I reviewed and tested.
+- Try-on images: [Clothsy AI](https://clothsyai.fabricvton.com/) by FabricVTON.
+- Shop product photos: public-domain / CC0 images, listed in [`public/assets/garments/CREDITS.md`](public/assets/garments/CREDITS.md).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

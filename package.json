@@ -1,0 +1,21 @@
+{
+  "name": "second-opinion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Try your whole cart on with one photo, then ask a friend before you buy. Built on the Clothsy AI try-on API.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "CLOTHSY_MOCK=1 node server/index.js",
+    "test": "node --test test/*.test.js",
+    "qa": "node tools/qa.mjs"
+  },
+  "dependencies": {
+    "clothsy-ai": "0.1.1"
+  },
+  "devDependencies": {
+    "playwright": "1.65.0"
+  }
+}
