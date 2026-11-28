@@ -156,6 +156,14 @@ function linkBox(el, label, url, how, msgs) {
   });
 }
 
+// While Clothsy AI isn't connected the server runs its stand-in engine: say so
+// wherever looks are made or judged, so nobody mistakes an overlay for a try-on.
+const LOOK = () => (health?.engine === "demo" ? "Demo overlay, not AI" : "AI-generated try-on");
+function demoNote() {
+  if (health?.engine !== "demo") return "";
+  return `<p class="demo-note" role="note"><strong>Demo mode.</strong> The Clothsy AI try-on engine isn't connected here yet, so each look is a rough overlay of the piece on the photo, not a real try-on. Everything else works as it will live.</p>`;
+}
+
 function adviceBox(a) {
   if (!a) return "";
   return `<div class="advice" role="alert"><strong>${h(a.title)}</strong><span>${h(a.fix)}</span></div>`;
@@ -435,6 +443,7 @@ async function renderRail(advice, focusSel) {
       <h1>Build your rail</h1>
       <p>Up to ${MAX_RAIL} pieces you're deciding between. Pick from the shop, or bring a product from any store.</p>
     </header>
+    ${demoNote()}
     ${adviceBox(advice)}
     <div class="rail" aria-label="Your rail">
       ${Array.from({ length: MAX_RAIL }, (_, i) => {
@@ -554,6 +563,7 @@ function renderFit() {
       <h1>Fitting room</h1>
       <p id="fit-summary" aria-live="polite"></p>
     </header>
+    ${demoNote()}
     <div class="fit-grid" id="fit-grid"></div>
     <div class="step-foot sticky">
       <a class="btn ghost" href="#/rail">← Rail</a>
@@ -578,7 +588,7 @@ function drawFit() {
       const l = state.looks[r.key] || { status: "idle" };
       let body;
       if (l.status === "success") {
-        body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="AI-generated try-on of you wearing the ${h(r.title)}" loading="lazy"><figcaption>AI-generated try-on · real fit may differ</figcaption></figure>
+        body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}" loading="lazy"><figcaption>${LOOK()} · real fit may differ</figcaption></figure>
           <p class="time done">Ready in ${secs(l.ms)} s</p>`;
       } else if (l.status === "failed" || l.status === "error") {
         body = `<div class="look placeholder"><img src="${h(r.thumb)}" alt="" class="ghost-garment"></div>
@@ -738,7 +748,7 @@ function renderDecide() {
   const allGrid = `<ul class="all-looks" aria-label="All your looks">${ready.map((x) => {
     const t = voteTally(x.key);
     return `<li class="card">
-      <figure class="look"><img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="AI-generated try-on of you wearing the ${h(x.title)}"><figcaption>AI-generated try-on</figcaption></figure>
+      <figure class="look"><img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="${LOOK()} of you wearing the ${h(x.title)}"><figcaption>${LOOK()}</figcaption></figure>
       <p><strong>${h(x.title)}</strong>${x.price ? ` · ${money(x.price)}` : ""}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}</p>
       ${verdictButtons(x.key, x.title, true)}
     </li>`;
@@ -754,16 +764,17 @@ function renderDecide() {
         <button class="chip" data-mode="all" aria-pressed="${mode === "all"}">All ${ready.length} side by side</button>
       </div>` : ""}
     </header>
+    ${demoNote()}
     <div class="decide-grid">
       <div class="viewer">
         ${mode === "all" ? allGrid : `<div class="compare" id="compare" style="--pos:50%">
           <img class="before" src="${state.photo.preview}" alt="Your original photo">
-          <img class="after" src="${h(absoluteUrl(l.resultUrl))}" alt="AI-generated try-on of you wearing the ${h(r.title)}">
+          <img class="after" src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}">
           <div class="handle" aria-hidden="true"></div>
           <span class="tag-l">Before</span><span class="tag-r">After · AI</span>
           <input type="range" min="0" max="100" value="50" id="slider" aria-label="Before and after comparison" aria-valuetext="50% after">
         </div>
-        <p class="caption">AI-generated try-on of the <strong>${h(r.title)}</strong> · made in ${secs(l.ms)} s · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
+        <p class="caption">${LOOK()} of the <strong>${h(r.title)}</strong> · made in ${secs(l.ms)} s · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
         ${verdictButtons(r.key, r.title)}
         ${tally.up + tally.down ? `<p class="votes"><strong>Friends:</strong> 👍 ${tally.up} · 👎 ${tally.down}${Object.keys(tally.tags).length ? " · " + Object.entries(tally.tags).map(([t, n]) => `${h(t)} ×${n}`).join(", ") : ""}</p>` : ""}`}
       </div>
@@ -990,7 +1001,7 @@ function renderReply(data) {
     <ul class="all-looks" aria-label="Votes">${Object.entries(p.items).slice(0, MAX_RAIL).map(([k, v]) => {
       const img = safeImg(p.imgs?.[k]);
       return `<li class="card">
-        ${img ? `<figure class="look"><img src="${h(img)}" alt="AI-generated try-on: ${h(p.titles?.[k] || "a look")}" onerror="this.closest('figure').classList.add('gone')"><figcaption>AI-generated try-on</figcaption></figure>` : ""}
+        ${img ? `<figure class="look"><img src="${h(img)}" alt="${LOOK()}: ${h(p.titles?.[k] || "a look")}" onerror="this.closest('figure').classList.add('gone')"><figcaption>${LOOK()}</figcaption></figure>` : ""}
         <p>${v.v > 0 ? "👍 Keep it" : v.v < 0 ? "👎 Skip it" : "No vote"} · <strong>${h(p.titles?.[k] || "A look")}</strong>${v.tags?.length ? ` (${v.tags.map(h).join(", ")})` : ""}</p>
       </li>`;
     }).join("")}</ul>

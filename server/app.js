@@ -99,6 +99,9 @@ export function createApp(env = process.env) {
     const up = await clothsy.images.upload(bytes, { contentType: "image/jpeg", filename: `${model}.jpg` });
     const out = { imageId: up.id, expiresAt: up.expiresAt };
     modelIds.set(model, out);
+    // Demo engine only: where each synthetic model's torso is, so its stand-in
+    // overlay sits on the body.
+    mock?.hint(up.id, model === "model-a" ? { cx: 0.567, top: 0.2, w: 0.56 } : { cx: 0.512, top: 0.183, w: 0.68 });
     return out;
   }
 

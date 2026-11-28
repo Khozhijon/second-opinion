@@ -68,6 +68,7 @@ export function createMockClothsy({ minMs = 7000, maxMs = 15000, credits = 100, 
       const t = {
         id,
         person,
+        personId: body.personImageId || null,
         garment,
         garmentUrl: body.garmentImageUrl || null,
         title: body.title || "Garment",
@@ -99,27 +100,45 @@ export function createMockClothsy({ minMs = 7000, maxMs = 15000, credits = 100, 
     return t.fail ? "failed" : "success";
   }
 
-  // An honest placeholder "result": the shopper's photo with the garment pinned
-  // beside it and a clear DEMO ENGINE ribbon. Never mistaken for a real try-on.
+  // Where the torso is on a person photo, as fractions of width and height.
+  // The server registers the synthetic models' boxes; a shopper's own photo
+  // gets a centred guess.
+  const hints = new Map(); // image id -> box
+  const hint = (imageId, box) => hints.set(imageId, box);
+
+  // A stand-in "result": the garment laid over the torso (its white background
+  // keyed out) with a clear DEMO ribbon. It shows the flow works end to end; it
+  // is never presented as a real try-on, which only Clothsy AI produces.
   function renderResult(id) {
     const t = tryons.get(id);
     if (!t || statusOf(t) !== "success") return null;
     const dataUri = (img) => (img ? `data:${img.type};base64,${img.bytes.toString("base64")}` : null);
     const p = dataUri(t.person);
-    const g = dataUri(t.garment) || t.garmentUrl;
+    // A picture behind a store link can't load inside an SVG image, so the
+    // demo only overlays pieces whose bytes it holds.
+    const g = dataUri(t.garment);
+    const [W, H] = (t.person && imageSize(t.person.bytes)) || [600, 800];
+    const box = (t.personId && hints.get(t.personId)) || { cx: 0.5, top: 0.19, w: 0.62 };
+    const gw = W * box.w;
+    const gx = W * box.cx - gw / 2;
+    const gy = H * box.top;
+    const u = W / 600; // ribbon scale
     const title = escapeXml(t.title).slice(0, 60);
-    return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 600 800" width="600" height="800">
-  <rect width="600" height="800" fill="#efe9e1"/>
-  ${p ? `<image href="${p}" x="0" y="0" width="600" height="800" preserveAspectRatio="xMidYMid slice"/>` : ""}
-  <rect x="0" y="0" width="600" height="800" fill="#1d1a17" opacity="0.18"/>
-  ${g ? `<rect x="370" y="470" width="206" height="276" rx="10" fill="#fff"/><image href="${g}" x="378" y="478" width="190" height="230" preserveAspectRatio="xMidYMid meet"/>` : ""}
-  ${g ? `<text x="473" y="732" font-family="Helvetica, Arial" font-size="15" text-anchor="middle" fill="#1d1a17">${title}</text>` : ""}
-  <g transform="translate(300 70)"><rect x="-170" y="-26" width="340" height="52" rx="26" fill="#1d1a17" opacity="0.88"/>
-  <text y="8" font-family="Helvetica, Arial" font-size="20" font-weight="700" letter-spacing="3" text-anchor="middle" fill="#fff">DEMO ENGINE · NOT A TRY-ON</text></g>
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  <defs><filter id="key" x="-10%" y="-10%" width="120%" height="130%" color-interpolation-filters="sRGB">
+    <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  -12 -12 -12 0 35" result="k"/>
+    <feComposite in="k" in2="SourceAlpha" operator="in" result="g"/>
+    <feDropShadow in="g" dx="0" dy="${6 * u}" stdDeviation="${8 * u}" flood-opacity="0.25"/></filter></defs>
+  <rect width="${W}" height="${H}" fill="#efe9e1"/>
+  ${p ? `<image href="${p}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>` : ""}
+  ${g ? `<image href="${g}" x="${gx}" y="${gy}" width="${gw}" height="${gw}" preserveAspectRatio="xMidYMin meet" filter="url(#key)"/>` : ""}
+  <g transform="translate(${W / 2} ${46 * u}) scale(${u})"><rect x="-190" y="-24" width="380" height="48" rx="24" fill="#1d1a17" opacity="0.88"/>
+  <text y="7" font-family="Helvetica, Arial" font-size="17" font-weight="700" letter-spacing="2" text-anchor="middle" fill="#fff">DEMO · ROUGH OVERLAY, NOT AI</text></g>
+  <g transform="translate(${W / 2} ${H - 34 * u}) scale(${u})"><rect x="-240" y="-20" width="480" height="40" rx="20" fill="#fff" opacity="0.9"/><text y="6" font-family="Helvetica, Arial" font-size="15" text-anchor="middle" fill="#1d1a17">${g ? title : `${title}: overlay needs the live engine`}</text></g>
 </svg>`;
   }
 
-  return { fetch, renderResult, state };
+  return { fetch, renderResult, hint, state };
 }
 
 function headerOf(headers, name) {
@@ -131,4 +150,17 @@ function headerOf(headers, name) {
 
 function escapeXml(s) {
   return String(s).replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[c]);
+}
+
+// Width and height of a JPEG or PNG, read from its header.
+function imageSize(b) {
+  if (b[0] === 0x89 && b[1] === 0x50) return [b.readUInt32BE(16), b.readUInt32BE(20)];
+  let i = 2;
+  while (i + 9 < b.length && b[i] === 0xff) {
+    const m = b[i + 1];
+    const len = b.readUInt16BE(i + 2);
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)];
+    i += 2 + len;
+  }
+  return null;
 }

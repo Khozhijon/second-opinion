@@ -79,7 +79,7 @@ test("full try-on: upload once, start, poll to success, result image served", as
   assert.match(r.body.resultUrl, /^\/api\/mock-result\/.+\.svg$/);
   const img = await fetch(s.base + r.body.resultUrl);
   assert.equal(img.status, 200);
-  assert.match(await img.text(), /DEMO ENGINE/);
+  assert.match(await img.text(), /DEMO · ROUGH OVERLAY, NOT AI/);
   await s.close();
 });
 
