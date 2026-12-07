@@ -7,7 +7,7 @@ Second Opinion is a virtual fitting room built on the [Clothsy AI try-on API](ht
 Built for **HackTheFashion Global '26**, track **Try-On Commerce**.
 
 - Live demo: https://khozhijon.github.io/second-opinion/
-- No photo, no wait: https://khozhijon.github.io/second-opinion/#/tour (two finished looks on a synthetic model)
+- No photo, no wait: https://khozhijon.github.io/second-opinion/#/tour (four finished looks on a synthetic model)
 - Demo store with the one-line widget: https://khozhijon.github.io/second-opinion/store/
 - Video: _(link added at submission)_
 

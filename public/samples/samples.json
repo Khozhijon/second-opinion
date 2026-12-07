@@ -1,5 +1,5 @@
 {
-  "note": "Real Clothsy AI try-ons made on 28 Nov 2026 with the two synthetic models (no real people). Seconds are wall-clock from start to result.",
+  "note": "Real Clothsy AI try-ons made on 28 Nov and 7 Dec 2026 with the two synthetic models (no real people). Seconds are wall-clock from start to result.",
   "items": [
     {
       "title": "Embroidered smock dress",
@@ -11,9 +11,9 @@
     {
       "title": "Light-wash denim jacket",
       "garment": "assets/garments/denim-jacket.jpg",
-      "person": "assets/models/model-a.jpg",
-      "result": "samples/model-a-denim-jacket.jpg",
-      "seconds": 21.6
+      "person": "assets/models/model-b.jpg",
+      "result": "samples/model-b-denim-jacket.jpg",
+      "seconds": 31
     },
     {
       "title": "Chunky knit cardigan",
@@ -28,6 +28,13 @@
       "person": "assets/models/model-b.jpg",
       "result": "samples/model-b-v-neck-tee.jpg",
       "seconds": 16.4
+    },
+    {
+      "title": "Everyday long-sleeve tee",
+      "garment": "assets/garments/long-sleeve-tee.jpg",
+      "person": "assets/models/model-b.jpg",
+      "result": "samples/model-b-long-sleeve-tee.jpg",
+      "seconds": 22.2
     }
   ]
 }

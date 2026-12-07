@@ -204,13 +204,13 @@ try {
     await other.close();
   });
 
-  await step("quick tour: two ready-made looks with no try-on call, shareable", async () => {
+  await step("quick tour: four ready-made looks with no try-on call, shareable", async () => {
     const fresh = await browser.newContext();
     const t = await fresh.newPage();
     let calls = 0;
     t.on("request", (r) => /\/api\/(tryons|model|photo)/.test(r.url()) && calls++);
     await t.goto(base + "#/tour");
-    await t.waitForFunction(() => /2 of 2 ready/.test(document.querySelector("#fit-count")?.textContent || ""), null, { timeout: 15000 });
+    await t.waitForFunction(() => /4 of 4 ready/.test(document.querySelector("#fit-count")?.textContent || ""), null, { timeout: 15000 });
     await t.getByText(/Ready at once · made earlier/).first().waitFor();
     await t.getByRole("link", { name: /Compare & decide/ }).click();
     await t.getByRole("button", { name: "Share my looks" }).click();
@@ -218,7 +218,7 @@ try {
     if (calls) throw new Error(`${calls} server calls in the tour`);
     const friend = await fresh.newPage();
     await friend.goto(link);
-    await friend.waitForFunction(() => [...document.querySelectorAll(".fvote img")].length === 2 && [...document.querySelectorAll(".fvote img")].every((i) => i.naturalWidth > 0));
+    await friend.waitForFunction(() => [...document.querySelectorAll(".fvote img")].length === 4 && [...document.querySelectorAll(".fvote img")].every((i) => i.naturalWidth > 0));
     await fresh.close();
   });
 
