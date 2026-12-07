@@ -2,6 +2,13 @@
   "note": "Real Clothsy AI try-ons made on 28 Nov 2026 with the two synthetic models (no real people). Seconds are wall-clock from start to result.",
   "items": [
     {
+      "title": "Embroidered smock dress",
+      "garment": "assets/garments/embroidered-smock.jpg",
+      "person": "assets/models/model-a.jpg",
+      "result": "samples/model-a-embroidered-smock.jpg",
+      "seconds": 17.3
+    },
+    {
       "title": "Light-wash denim jacket",
       "garment": "assets/garments/denim-jacket.jpg",
       "person": "assets/models/model-a.jpg",
@@ -14,13 +21,6 @@
       "person": "assets/models/model-b.jpg",
       "result": "samples/model-b-knit-cardigan.jpg",
       "seconds": 16.6
-    },
-    {
-      "title": "Embroidered smock dress",
-      "garment": "assets/garments/embroidered-smock.jpg",
-      "person": "assets/models/model-a.jpg",
-      "result": "samples/model-a-embroidered-smock.jpg",
-      "seconds": 17.3
     },
     {
       "title": "Slim V-neck tee",
