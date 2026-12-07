@@ -284,7 +284,14 @@ export function createApp(env = process.env) {
     }
   }
 
-  return { handle, guard, mockMode, clothsy };
+  // Upload the synthetic models and shop pieces ahead of the first try-on, so
+  // nobody's first look waits for them. Uploads cost no credits.
+  async function warm() {
+    for (const model of Object.keys(MODELS)) await modelImage(model);
+    for (const item of (await loadCatalog()).items) await shopGarment(item.id);
+  }
+
+  return { handle, guard, mockMode, clothsy, warm };
 }
 
 // The left part of X-Forwarded-For is whatever the client sent, so it can be

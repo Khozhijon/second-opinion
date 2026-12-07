@@ -13,14 +13,14 @@ Built for **HackTheFashion Global '26**, track **Try-On Commerce**.
 
 ## Why
 
-Online shoppers decide between pieces, not one item at a time, and they often ask someone before buying. Without a way to compare, they guess, or they buy several versions and send most of them back. Second Opinion makes try-on a decision tool: compare the whole rail, get a second opinion, and skip the piece before checkout instead of returning it after.
+Online shoppers decide between pieces, not one item at a time, and they often ask someone before buying. Without a way to compare, they guess, or they buy several versions and send most of them back. [Coresight Research](https://coresight.com/research/the-true-cost-of-apparel-returns-alarming-return-rates-require-loss-minimization-solutions/) put the US online apparel return rate at 24.4% (year to March 2023). Second Opinion makes try-on a decision tool: compare the whole rail, get a second opinion, and skip the piece before checkout instead of returning it after.
 
 ## How it uses the Clothsy API
 
 | What | How | Where |
 |---|---|---|
 | Official SDK | `clothsy-ai` runs on the server only; the key is in `CLOTHSY_API_KEY` and never reaches a browser | `server/app.js` |
-| Upload once | The shopper photo goes to `images.upload` once, and the `img_…` id is reused for every piece on the rail. Shop garments are uploaded once and cached for 23 h | `/api/photo`, `shopGarment()` |
+| Upload once | The shopper photo goes to `images.upload` once, and the `img_…` id is reused for every piece on the rail. Shop garments and synthetic models are uploaded when the server starts; garment ids are cached for 23 h | `/api/photo`, `shopGarment()` |
 | Async + progress | `tryons.create` returns at once, and the browser polls `retrieve` every 2.5 s with a live timer and the final seconds per look | `/api/tryons`, `public/app.js` |
 | Idempotency | One key per shopper click (`photoNonce_itemKey_attempt`). Retries reuse it, so nothing starts or charges twice | `startLook()` |
 | Ready-made looks | Results the API has already made for a synthetic model and a shop piece are kept in the repo and shown at once, labelled "made earlier" with the time they took. They cost no credits, and "Run it live" makes a new one | `public/samples/`, `startLook()` |

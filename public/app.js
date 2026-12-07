@@ -846,6 +846,7 @@ function renderDecide() {
           <input type="range" min="0" max="100" value="50" id="slider" aria-label="Before and after comparison" aria-valuetext="50% after">
         </div>
         <p class="caption">${lookLabel(l)} of the <strong>${h(r.title)}</strong> · ${madeIn(l)} · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
+        <p class="check-it"><img src="${h(r.thumb)}" alt="Product photo of the ${h(r.title)}"><span>Check it against the product photo. AI can get small details wrong, such as a collar or a row of buttons.</span></p>
         ${verdictButtons(r.key, r.title)}
         ${tally.up + tally.down ? `<p class="votes"><strong>Friends:</strong> 👍 ${tally.up} · 👎 ${tally.down}${Object.keys(tally.tags).length ? " · " + Object.entries(tally.tags).map(([t, n]) => `${h(t)} ×${n}`).join(", ") : ""}</p>` : ""}`}
       </div>
