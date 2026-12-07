@@ -486,6 +486,8 @@ async function startFromParams(params) {
     state.rail.push({ key: rid(), source: "url", url: g, title: (params.get("t") || "Product").slice(0, 120), thumb: g, price: Number(params.get("p")) || undefined });
     save();
     toast("Added to your rail from the store.");
+  } else if (g && state.rail.length >= MAX_RAIL && !state.rail.some((r) => r.url === g || (own && r.shopId === own.id))) {
+    toast(`Your rail is full. Remove a piece to add this one (${MAX_RAIL} at most).`);
   }
   go(hasPhoto() && !photoExpired() ? "/rail" : "/photo");
 }
