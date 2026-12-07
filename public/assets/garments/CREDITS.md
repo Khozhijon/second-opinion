@@ -6,7 +6,7 @@ All photos come from Wikimedia Commons and are **CC0** or **public domain**. Pri
 |---|---|---|---|---|
 | long-sleeve-tee.jpg | [T-shirt mocup white.jpg](https://commons.wikimedia.org/wiki/File:T-shirt_mocup_white.jpg) | EdaBojci | CC0 | Cropped (bottom of frame removed); neck label blurred out |
 | v-neck-tee.jpg | [T-shirt mocup gray.jpg](https://commons.wikimedia.org/wiki/File:T-shirt_mocup_gray.jpg) | EdaBojci | CC0 | Cropped (bottom of frame removed); neck label blurred out |
-| knit-cardigan.jpg | [White Military Cardigan.jpg](https://commons.wikimedia.org/wiki/File:White_Military_Cardigan.jpg) | Unknown | Public domain | Re-encoded as JPEG |
+| knit-cardigan.jpg | [White Military Cardigan.jpg](https://commons.wikimedia.org/wiki/File:White_Military_Cardigan.jpg) | Unknown | Public domain | Re-encoded as JPEG; maker's neck label painted out |
 | denim-jacket.jpg | [Jean jacket.jpg](https://commons.wikimedia.org/wiki/File:Jean_jacket.jpg) | NikosLi | CC0 | Resized to 1600 px |
 | embroidered-smock.jpg | [Blouse MET 41.64 B.jpg](https://commons.wikimedia.org/wiki/File:Blouse_MET_41.64_B.jpg) | The Metropolitan Museum of Art (Open Access) | CC0 | Resized to 1600 px |
 | block-print-tunic.jpg | [Blouse MET CI44.111 B.jpg](https://commons.wikimedia.org/wiki/File:Blouse_MET_CI44.111_B.jpg) | The Metropolitan Museum of Art (Open Access) | CC0 | Resized to 1600 px |

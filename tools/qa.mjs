@@ -7,8 +7,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
-const require = createRequire("/Users/khozhi/LocationKH/package.json");
+const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const args = process.argv.slice(2);

@@ -64,9 +64,18 @@ export function createApp(env = process.env) {
     }
     return creditCache.value;
   }
-  const spend = () => {
-    if (typeof creditCache.value === "number") creditCache.value -= 1;
+  const spend = (n = 1) => {
+    if (typeof creditCache.value === "number") creditCache.value -= n;
   };
+  // The demo engine has no real credits to protect, unless a test sets some.
+  const metered = !mockMode || env.MOCK_CREDITS !== undefined;
+  const balance = async () => {
+    if (!metered) return null;
+    await credits();
+    return creditCache.value; // read after the await: other requests may have spent
+  };
+  // One answer per shopper click, so a repeated request is not counted twice.
+  const clicks = new Map(); // "clientKey|personImageId" -> Promise of the reply
 
   // Shop garments are uploaded once and their image ids reused for 23 h.
   const shopIds = new Map(); // shopId -> { id, until }
@@ -140,7 +149,7 @@ export function createApp(env = process.env) {
 
   async function api(req, res, url) {
     const p = url.pathname;
-    const visitor = Guard.visitorId(clientIp(req, proxyHops), req.headers["user-agent"]);
+    const visitor = Guard.visitorId(clientIp(req, proxyHops));
     res.setHeader("Cache-Control", "no-store");
 
     if (req.method === "GET" && p === "/api/health") {
@@ -149,6 +158,7 @@ export function createApp(env = process.env) {
         ok: true,
         engine: mockMode ? "demo" : "clothsy",
         live: !mockMode && (c === null || c > guard.floor),
+        paused: metered && c !== null && c <= guard.floor,
         visitorRemaining: guard.remaining(visitor),
         perVisitor: guard.perVisitor,
         uptimeS: Math.round((Date.now() - started) / 1000),
@@ -170,6 +180,8 @@ export function createApp(env = process.env) {
       if (p === "/api/photo" && req.headers["x-consent"] !== "adult-own-photo-agreed") {
         throw coded("CONSENT_REQUIRED", 403);
       }
+      // No picture goes to Clothsy when no try-on could follow.
+      guard.check(visitor, await balance());
       const type = String(req.headers["content-type"] || "").split(";")[0];
       if (!/^image\/(jpeg|png)$/.test(type)) throw coded("UNSUPPORTED_IMAGE", 400);
       const bytes = await readBody(req);
@@ -184,8 +196,6 @@ export function createApp(env = process.env) {
       if (typeof body.personImageId !== "string" || !body.personImageId) throw coded("INVALID_IMAGE_ID", 400);
       const clientKey = String(body.clientKey || "");
       if (!/^[A-Za-z0-9_-]{8,100}$/.test(clientKey)) throw coded("MISSING_IDEMPOTENCY_KEY", 400);
-
-      guard.check(visitor, mockMode ? null : await credits());
 
       let garment;
       let title = String(body.title || "").slice(0, 120);
@@ -204,19 +214,33 @@ export function createApp(env = process.env) {
         throw coded("GARMENT_REJECTED", 422);
       }
 
-      const wait = guard.reserveStart();
-      if (wait) await new Promise((r) => setTimeout(r, wait));
-      const t = await clothsy.tryons.create({
-        person: { imageId: body.personImageId },
-        garment,
-        title: title || undefined,
-        consent: true,
-        // One key per shopper click: a retried request never starts (or charges) twice.
-        idempotencyKey: `so_${clientKey}`,
-      });
-      guard.charge(visitor, t.id);
-      spend();
-      return sendJson(res, 202, { id: t.id, status: t.status, queuedMs: wait, title });
+      const click = `${clientKey}|${body.personImageId}`;
+      if (!clicks.has(click)) {
+        const slot = guard.take(visitor, await balance());
+        spend();
+        const job = (async () => {
+          const wait = guard.reserveStart();
+          if (wait) await new Promise((r) => setTimeout(r, wait));
+          const t = await clothsy.tryons.create({
+            person: { imageId: body.personImageId },
+            garment,
+            title: title || undefined,
+            consent: true,
+            // One key per shopper click: a retried request never starts (or charges) twice.
+            idempotencyKey: `so_${clientKey}`,
+          });
+          slot.own(t.id);
+          return { id: t.id, status: t.status, queuedMs: wait, title };
+        })().catch((e) => {
+          slot.release();
+          spend(-1);
+          clicks.delete(click);
+          throw e;
+        });
+        clicks.set(click, job);
+        if (clicks.size > 2000) for (const k of [...clicks.keys()].slice(0, 500)) clicks.delete(k);
+      }
+      return sendJson(res, 202, await clicks.get(click));
     }
 
     const m = p.match(/^\/api\/tryons\/([A-Za-z0-9-]{8,80})$/);

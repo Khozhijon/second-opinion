@@ -10,8 +10,7 @@ import { createRequire } from "node:module";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
-const require = createRequire("/Users/khozhi/LocationKH/package.json");
+const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const appRequire = createRequire(new URL("../package.json", import.meta.url));
 const axeSource = readFileSync(appRequire.resolve("axe-core/axe.min.js"), "utf8");

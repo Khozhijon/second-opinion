@@ -235,3 +235,23 @@ test("every advice has a title and a fix", () => {
     assert.ok(a.title && a.fix, code);
   }
 });
+
+test("parallel starts cannot slip past the per-visitor limit", async () => {
+  const s = await boot({ VISITOR_DAILY: "2" });
+  const up = await photo(s.j);
+  const all = await Promise.all(
+    [1, 2, 3, 4, 5].map((n) => start(s.j, { personImageId: up.body.imageId, garment: { url: "https://example.com/a.jpg" }, title: "Tee", clientKey: `k_burst_${n}_x` })),
+  );
+  assert.equal(all.filter((r) => r.status === 202).length, 2);
+  assert.equal(all.filter((r) => r.body.error?.code === "VISITOR_LIMIT").length, 3);
+  await s.close();
+});
+
+test("a paused demo takes no shopper photo", async () => {
+  const s = await boot({ MOCK_CREDITS: "5", CREDIT_FLOOR: "8" });
+  const r = await photo(s.j);
+  assert.equal(r.status, 503);
+  assert.equal(r.body.error.code, "CREDIT_FLOOR");
+  assert.equal((await s.j("/api/health")).body.paused, true);
+  await s.close();
+});

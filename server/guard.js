@@ -25,8 +25,9 @@ export class Guard {
     this.starts = []; // timestamps of reserved start slots
   }
 
-  static visitorId(ip, userAgent = "") {
-    return createHash("sha256").update(`${ip}|${userAgent}`).digest("hex").slice(0, 16);
+  // By address only: a script can change its user agent at will.
+  static visitorId(ip) {
+    return createHash("sha256").update(String(ip)).digest("hex").slice(0, 16);
   }
 
   #day() {
@@ -61,14 +62,31 @@ export class Guard {
     if (tryonId) this.owner.set(tryonId, visitor);
   }
 
+  /**
+   * Checks and takes a slot in one step, so parallel requests can't all slip
+   * under a limit while the first one is still on its way to Clothsy.
+   */
+  take(visitor, credits) {
+    this.check(visitor, credits);
+    this.charge(visitor);
+    return {
+      own: (tryonId) => this.owner.set(tryonId, visitor),
+      release: () => this.#giveBack(visitor),
+    };
+  }
+
+  #giveBack(visitor) {
+    const u = this.used.get(visitor);
+    if (u && u.count > 0) u.count -= 1;
+    if (this.#todayTotal() > 0) this.total.count -= 1;
+  }
+
   /** A failed try-on is refunded by Clothsy, so give the visitor the slot back too. */
   refund(tryonId) {
     const visitor = this.owner.get(tryonId);
     if (!visitor) return;
     this.owner.delete(tryonId);
-    const u = this.used.get(visitor);
-    if (u && u.count > 0) u.count -= 1;
-    if (this.#todayTotal() > 0) this.total.count -= 1;
+    this.#giveBack(visitor);
   }
 
   /** True if a status check may go to Clothsy now (and counts it); false means answer from cache. */

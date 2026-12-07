@@ -286,7 +286,7 @@ async function renderHome() {
     <div class="hero-copy">
       <p class="eyebrow">Virtual fitting room · powered by Clothsy AI</p>
       <h1>Try the whole cart on.<br>Then get a second opinion.</h1>
-      <p class="lede">Most clothes that go back go back because they didn't look right. Add one photo, put up to four pieces on your rail, see every look side by side, and ask a friend before you pay.</p>
+      <p class="lede">Online you guess, and wrong guesses go back. Add one photo, put up to four pieces on your rail, see every look side by side, and ask a friend before you pay.</p>
       <div class="cta-row">
         <a class="btn primary" href="#/photo">Start with one photo</a>
         ${items.length ? `<a class="btn ghost" href="#/samples">See sample looks</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
@@ -311,7 +311,7 @@ async function renderHome() {
   <section class="band">
     <div><h2>For shoppers</h2><p>Decide between pieces the way you would in a fitting room, with someone you trust weighing in.</p></div>
     <div><h2>For stores</h2><p>One script tag adds "Try it on + ask a friend" to any product page. <a href="store/">See the demo store</a>.</p></div>
-    <div><h2>For the planet</h2><p>Every "skip" before checkout is a parcel that never ships out and back.</p></div>
+    <div><h2>For the planet</h2><p>A piece you skip before checkout is one that can't come back as a return.</p></div>
   </section>`;
 }
 
@@ -389,6 +389,10 @@ async function usePhoto(file, m) {
     // re-encoded here first (that also strips EXIF and GPS).
     const img = m ? { preview: m.src, tips: [] } : await prepareImage(file);
     await waitForServer(status);
+    // Don't send a shopper's photo anywhere when no try-on could follow.
+    if (!m && health?.paused) {
+      throw new ApiError({ code: "CREDIT_FLOOR", title: "Live try-ons are paused", fix: "Your photo was not uploaded. The sample looks (link below) show the full experience.", step: "samples" }, 503);
+    }
     $(".portrait").classList.remove("empty");
     $(".portrait").innerHTML = `<img src="${img.preview}" alt="${model ? "Synthetic model" : "Your photo"}">`;
     status.innerHTML = `<span class="spinner"></span> Uploading once to the fitting room…`;
@@ -588,7 +592,7 @@ function drawFit() {
       const l = state.looks[r.key] || { status: "idle" };
       let body;
       if (l.status === "success") {
-        body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}" loading="lazy"><figcaption>${LOOK()} · real fit may differ</figcaption></figure>
+        body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}" loading="lazy"><figcaption>${LOOK()}</figcaption></figure>
           <p class="time done">Ready in ${secs(l.ms)} s</p>`;
       } else if (l.status === "failed" || l.status === "error") {
         body = `<div class="look placeholder"><img src="${h(r.thumb)}" alt="" class="ghost-garment"></div>

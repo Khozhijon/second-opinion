@@ -38,7 +38,7 @@ npm install
 npm run dev        # demo engine: no key, no credits, clearly labelled
 ```
 
-Open http://localhost:8787. The demo engine is a stand-in for the Clothsy API that the SDK talks to through its `fetch` option (`server/mock-clothsy.js`). Its "results" are labelled collages, never fake try-ons.
+Open http://localhost:8787. The demo engine is a stand-in for the Clothsy API that the SDK talks to through its `fetch` option (`server/mock-clothsy.js`). Its "results" are rough overlays labelled "not AI", never passed off as try-ons.
 
 With a real key:
 
@@ -61,6 +61,7 @@ CLOTHSY_API_KEY=clothsy_live_... npm start
 
 ```bash
 npm test                      # server, guard, error mapping (node:test)
+npx playwright install chromium   # once, for the two browser runs
 npm run dev & npm run qa      # whole shopper + friend flow in headless Chromium
 npm run qa:errors             # every error state + axe-core WCAG 2.1 AA scan of each view
 npm run qa:errors -- --mobile # the same on a 390×844 touch phone
@@ -106,7 +107,7 @@ Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once 
 
 ## Credits
 
-- Lead developer: Khozhijon. I led the project from idea to submission and directed an AI pair-programmer (Claude Code) that helped write the code, which I reviewed and tested.
+- Lead developer: Khozhijon. I set the direction, led the project and tested the app; an AI assistant (Claude Code) helped write the code.
 - Try-on images: [Clothsy AI](https://clothsyai.fabricvton.com/) by FabricVTON.
 - Shop product photos: public-domain / CC0 images, listed in [`public/assets/garments/CREDITS.md`](public/assets/garments/CREDITS.md).
 - Synthetic models: generated with FLUX.1 [schnell] (Apache-2.0); not real people. See [`public/assets/models/CREDITS.md`](public/assets/models/CREDITS.md).
