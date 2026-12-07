@@ -68,7 +68,25 @@ function forget() {
   }
 }
 function photoExpired() {
-  return state.photo?.expiresAt && Date.parse(state.photo.expiresAt) < Date.now() + 60_000;
+  // A synthetic model is uploaded again when needed, so it never "expires".
+  return !state.photo?.model && state.photo?.expiresAt && Date.parse(state.photo.expiresAt) < Date.now() + 60_000;
+}
+const hasPhoto = () => !!(state.photo?.imageId || state.photo?.model);
+
+// A synthetic model goes to the server only when a live try-on needs it.
+let modelUpload = null;
+async function personImageId() {
+  const p = state.photo;
+  if (!p.model || (p.imageId && Date.parse(p.expiresAt) > Date.now() + 60_000)) return p.imageId;
+  modelUpload ??= api
+    .useModel(p.model)
+    .then((up) => {
+      Object.assign(p, { imageId: up.imageId, expiresAt: up.expiresAt });
+      save();
+    })
+    .finally(() => (modelUpload = null));
+  await modelUpload;
+  return p.imageId;
 }
 
 // -------------------------------------------------------------- helpers ----
@@ -127,9 +145,9 @@ const RESULT_HOSTS = [/(^|\.)fabricvton\.com$/];
 function safeImg(u) {
   try {
     const url = new URL(u);
-    const own = new URL(absoluteUrl("/"));
-    if (url.protocol !== "https:" && url.origin !== own.origin) return null;
-    if (url.origin === own.origin || RESULT_HOSTS.some((re) => re.test(url.hostname))) return url.href;
+    // This site's own files and server, or the try-on API's hosts over HTTPS.
+    if (url.origin === location.origin || url.origin === new URL(absoluteUrl("/")).origin) return url.href;
+    if (url.protocol === "https:" && RESULT_HOSTS.some((re) => re.test(url.hostname))) return url.href;
   } catch {
     /* not a URL */
   }
@@ -161,7 +179,7 @@ function linkBox(el, label, url, how, msgs) {
 const LOOK = () => (health?.engine === "demo" ? "Demo overlay, not AI" : "AI-generated try-on");
 function demoNote() {
   if (health?.engine !== "demo") return "";
-  return `<p class="demo-note" role="note"><strong>Demo mode.</strong> The Clothsy AI try-on engine isn't connected here yet, so each look is a rough overlay of the piece on the photo, not a real try-on. Everything else works as it will live.</p>`;
+  return `<p class="demo-note" role="note"><strong>Demo mode.</strong> The Clothsy AI try-on engine isn't connected here yet, so a look made here is a rough overlay of the piece on the photo, not a real try-on. Pieces marked ⚡ on a synthetic model show real results made earlier.</p>`;
 }
 
 function adviceBox(a) {
@@ -189,7 +207,7 @@ function route() {
   return { path, params: new URLSearchParams(query) };
 }
 
-const TITLES = { "/photo": "Your photo", "/rail": "Build your rail", "/fit": "Fitting room", "/decide": "Compare & decide", "/samples": "Sample looks" };
+const TITLES = { "/tour": "Fitting room", "/photo": "Your photo", "/rail": "Build your rail", "/fit": "Fitting room", "/decide": "Compare & decide", "/samples": "Sample looks" };
 
 async function render() {
   const { path, params } = route();
@@ -205,10 +223,12 @@ async function render() {
   switch (path) {
     case "/start":
       return startFromParams(params);
+    case "/tour":
+      return startTour();
     case "/photo":
       return renderPhoto();
     case "/rail":
-      return state.photo?.imageId ? renderRail() : go("/photo");
+      return hasPhoto() ? renderRail() : go("/photo");
     case "/fit":
       return state.rail.length ? renderFit() : go("/rail");
     case "/decide":
@@ -227,7 +247,7 @@ function renderSteps(path) {
     nav.innerHTML = "";
     return;
   }
-  const can = [true, !!state.photo?.imageId, state.rail.length > 0, Object.values(state.looks).some((l) => l.status === "success")];
+  const can = [true, hasPhoto(), state.rail.length > 0, Object.values(state.looks).some((l) => l.status === "success")];
   nav.innerHTML = STEPS.map(([p, label], i) => {
     const cls = i === idx ? "on" : i < idx ? "done" : "";
     const inner = `<span class="n">${i + 1}</span><span class="l">${label}</span>`;
@@ -270,6 +290,28 @@ async function refreshHealth() {
 let samplesP = null;
 const samples = () => (samplesP ??= fetch("samples/samples.json").then((r) => r.json()).then((d) => d.items || []).catch(() => []));
 
+// A synthetic model in a shop piece that the live API has already made: show
+// that result at once, labelled as made earlier, so the whole flow can be
+// walked with no wait and no credits.
+const madeFor = (items, model, shopId) => model && shopId && items.find((s) => s.person.endsWith(`/${model}.jpg`) && s.garment.endsWith(`/${shopId}.jpg`));
+const lookLabel = (l) => (l?.instant ? "AI-generated try-on" : LOOK());
+const madeIn = (l) => (l.instant ? `made earlier in ${secs(l.ms)} s` : `made in ${secs(l.ms)} s`);
+
+// One click from the home page to two finished looks, no photo needed.
+async function startTour() {
+  const items = (await samples()).filter((s) => s.person.endsWith("/model-a.jpg")).slice(0, MAX_RAIL);
+  const cat = await loadShop();
+  const rail = items
+    .map((s) => cat.items.find((i) => s.garment.endsWith(`/${i.id}.jpg`)))
+    .filter(Boolean)
+    .map((i) => ({ key: rid(), source: "shop", shopId: i.id, title: i.title, thumb: i.image, price: i.price }));
+  if (!rail.length) return go("/photo");
+  const m = MODELS[0];
+  Object.assign(state, { photo: { preview: m.src, imageId: null, expiresAt: null, nonce: rid(6), model: m.id }, rail, looks: {}, decisions: {}, votes: [] });
+  save();
+  go("/fit");
+}
+
 async function renderHome() {
   const items = await samples();
   const s0 = items[0];
@@ -291,6 +333,7 @@ async function renderHome() {
         <a class="btn primary" href="#/photo">Start with one photo</a>
         ${items.length ? `<a class="btn ghost" href="#/samples">See sample looks</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
       </div>
+      ${items.length ? `<p class="tour"><a href="#/tour">No photo? See two finished looks at once →</a></p>` : ""}
       <p class="fine">Adults only. Your photo is used for try-ons and nothing else. <a href="privacy.html">How we handle it</a>.</p>
     </div>
     <div class="hero-art" role="img" aria-label="A synthetic model next to a rail of three pieces marked Keep, Maybe and Skip, with friends' votes">
@@ -357,7 +400,7 @@ function renderPhoto(advice) {
     </div>
     <div class="step-foot">
       <a class="btn ghost" href="#/">Back</a>
-      <a class="btn primary ${p?.imageId && !photoExpired() ? "" : "disabled"}" href="#/rail" id="next" ${p?.imageId && !photoExpired() ? "" : 'aria-disabled="true"'}>Build your rail →</a>
+      <a class="btn primary ${hasPhoto() && !photoExpired() ? "" : "disabled"}" href="#/rail" id="next" ${hasPhoto() && !photoExpired() ? "" : 'aria-disabled="true"'}>Build your rail →</a>
     </div>
   </section>`;
 
@@ -388,15 +431,15 @@ async function usePhoto(file, m) {
     // The server uploads its own copy of a synthetic model; a shopper photo is
     // re-encoded here first (that also strips EXIF and GPS).
     const img = m ? { preview: m.src, tips: [] } : await prepareImage(file);
-    await waitForServer(status);
+    if (!m) await waitForServer(status);
     // Don't send a shopper's photo anywhere when no try-on could follow.
     if (!m && health?.paused) {
       throw new ApiError({ code: "CREDIT_FLOOR", title: "Live try-ons are paused", fix: "Your photo was not uploaded. The sample looks (link below) show the full experience.", step: "samples" }, 503);
     }
     $(".portrait").classList.remove("empty");
     $(".portrait").innerHTML = `<img src="${img.preview}" alt="${model ? "Synthetic model" : "Your photo"}">`;
-    status.innerHTML = `<span class="spinner"></span> Uploading once to the fitting room…`;
-    const up = m ? await api.useModel(model) : await api.uploadPhoto(img.blob);
+    if (!m) status.innerHTML = `<span class="spinner"></span> Uploading once to the fitting room…`;
+    const up = m ? { imageId: null, expiresAt: null } : await api.uploadPhoto(img.blob);
     state.photo = { preview: img.preview, imageId: up.imageId, expiresAt: up.expiresAt, nonce: rid(6), model: model || null };
     // A new photo means new looks.
     state.looks = {};
@@ -407,7 +450,7 @@ async function usePhoto(file, m) {
     refocus(model ? `[data-model="${model}"]` : "#next");
     announce(`${model ? "Synthetic model" : "Photo"} ready. Next: build your rail.`);
     $("#photo-status").innerHTML =
-      `<span class="ok">✓ Ready. Next: build your rail.</span><span class="tip">${model ? "The synthetic model" : "Your photo"} can be used for 24 hours.</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
+      `<span class="ok">✓ Ready. Next: build your rail.</span><span class="tip">${model ? "Shop pieces marked ⚡ are ready at once on this model." : "Your photo can be used for 24 hours."}</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
   } catch (e) {
     status.innerHTML = adviceBox(e instanceof ApiError ? e.advice : { title: "That photo didn't work", fix: e.message });
   }
@@ -426,14 +469,22 @@ async function loadShop() {
   return shop;
 }
 
-function startFromParams(params) {
+const OWN_SHOP = [new URL("assets/garments/", document.baseURI).href, "https://khozhijon.github.io/second-opinion/assets/garments/"];
+
+async function startFromParams(params) {
   const g = params.get("g");
-  if (g && /^https:\/\//.test(g) && !state.rail.some((r) => r.url === g) && state.rail.length < MAX_RAIL) {
+  const ownId = OWN_SHOP.some((base) => g?.startsWith(base)) ? g.split("/").pop().replace(/\.jpg$/, "") : null;
+  const own = ownId && (await loadShop()).items.find((i) => i.id === ownId);
+  if (own && !state.rail.some((r) => r.shopId === own.id) && state.rail.length < MAX_RAIL) {
+    state.rail.push({ key: rid(), source: "shop", shopId: own.id, title: own.title, thumb: own.image, price: own.price });
+    save();
+    toast("Added to your rail from the store.");
+  } else if (!own && g && /^https:\/\//.test(g) && !state.rail.some((r) => r.url === g) && state.rail.length < MAX_RAIL) {
     state.rail.push({ key: rid(), source: "url", url: g, title: (params.get("t") || "Product").slice(0, 120), thumb: g, price: Number(params.get("p")) || undefined });
     save();
     toast("Added to your rail from the store.");
   }
-  go(state.photo?.imageId && !photoExpired() ? "/rail" : "/photo");
+  go(hasPhoto() && !photoExpired() ? "/rail" : "/photo");
 }
 
 async function renderRail(advice, focusSel) {
@@ -441,6 +492,8 @@ async function renderRail(advice, focusSel) {
   if (cat.offline && !advice) advice = { title: "The shop didn't load", fix: "The fitting room may be waking up. Reload in a moment, or add a product from any store below." };
   const inRail = new Set(state.rail.filter((r) => r.shopId).map((r) => r.shopId));
   const full = state.rail.length >= MAX_RAIL;
+  const made = await samples();
+  const model = MODELS.find((m) => m.id === state.photo?.model);
   view().innerHTML = `
   <section class="step">
     <header class="step-head">
@@ -471,7 +524,7 @@ async function renderRail(advice, focusSel) {
       ${cat.items.map((it) => `
         <article class="product">
           <div class="pimg"><img src="${h(it.image)}" alt="${h(it.title)}" loading="lazy"></div>
-          <div class="pmeta"><strong>${h(it.title)}</strong><span>${h(it.category)} · ${money(it.price)}</span></div>
+          <div class="pmeta"><strong>${h(it.title)}</strong><span>${h(it.category)} · ${money(it.price)}</span>${madeFor(made, model?.id, it.id) ? `<span class="instant">⚡ Ready at once on ${h(model.label)}</span>` : ""}</div>
           <button class="btn small ${inRail.has(it.id) ? "on" : ""}" data-shop="${h(it.id)}" ${!inRail.has(it.id) && full ? "disabled" : ""}>${inRail.has(it.id) ? "On your rail ✓" : "Add to rail"}</button>
         </article>`).join("") || `<p class="fine">The shop is empty right now. Add a product from any store below.</p>`}
     </div>
@@ -592,8 +645,8 @@ function drawFit() {
       const l = state.looks[r.key] || { status: "idle" };
       let body;
       if (l.status === "success") {
-        body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}" loading="lazy"><figcaption>${LOOK()}</figcaption></figure>
-          <p class="time done">Ready in ${secs(l.ms)} s</p>`;
+        body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}" loading="lazy"><figcaption>${lookLabel(l)}</figcaption></figure>
+          ${l.instant ? `<p class="time done">Ready at once · ${madeIn(l)}</p>${health?.live ? `<button class="btn small ghost" data-retry="${r.key}">Run it live</button>` : ""}` : `<p class="time done">Ready in ${secs(l.ms)} s</p>`}`;
       } else if (l.status === "failed" || l.status === "error") {
         body = `<div class="look placeholder"><img src="${h(r.thumb)}" alt="" class="ghost-garment"></div>
           ${adviceBox(l.advice)}
@@ -618,11 +671,13 @@ function drawFit() {
   const looks = state.rail.map((r) => state.looks[r.key]).filter(Boolean);
   const done = looks.filter((l) => l.status === "success");
   const working = looks.filter((l) => l.status === "starting" || l.status === "pending").length;
-  const avg = done.length ? done.reduce((s, l) => s + l.ms, 0) / done.length : 0;
+  const live = done.filter((l) => !l.instant);
+  const avg = live.length ? live.reduce((s, l) => s + l.ms, 0) / live.length : 0;
+  const instant = done.length - live.length;
   $("#fit-summary").textContent = working
     ? `Trying on ${state.rail.length} piece${state.rail.length > 1 ? "s" : ""}. Each look usually takes 10–30 seconds; they run side by side.`
     : done.length
-      ? `${done.length} of ${state.rail.length} looks ready · average ${secs(avg)} s per look.`
+      ? `${done.length} of ${state.rail.length} looks ready${live.length ? ` · average ${secs(avg)} s per live look` : ""}${instant ? ` · ${instant} shown at once, made earlier with Clothsy AI` : ""}.`
       : looks.length
         ? "None of the looks could be made yet. Each piece below says what to do."
         : "Your looks will appear here.";
@@ -645,6 +700,15 @@ async function startLook(r, attempt = 0) {
   const look = (state.looks[r.key] = { status: "starting", startedAt: Date.now(), attempt, queued: false });
   save();
   drawFit();
+  if (attempt === 0 && r.source === "shop") {
+    const made = madeFor(await samples(), state.photo.model, r.shopId);
+    if (made) {
+      Object.assign(look, { status: "success", resultUrl: made.result, ms: made.seconds * 1000, instant: true });
+      save();
+      drawFit();
+      return;
+    }
+  }
   const garment = r.source === "shop" ? { shopId: r.shopId } : r.source === "upload" ? { imageId: r.imageId } : { url: r.url };
   const clientKey = `${state.photo.nonce}_${r.key}_${attempt}`;
   const queueHint = setTimeout(() => {
@@ -654,7 +718,7 @@ async function startLook(r, attempt = 0) {
   for (let tries = 0; ; tries++) {
     try {
       await waitForServer();
-      const t = await api.startTryOn({ personImageId: state.photo.imageId, garment, title: r.title, clientKey });
+      const t = await api.startTryOn({ personImageId: await personImageId(), garment, title: r.title, clientKey });
       Object.assign(look, { status: "pending", id: t.id, queuedMs: t.queuedMs });
       break;
     } catch (e) {
@@ -665,7 +729,10 @@ async function startLook(r, attempt = 0) {
         continue;
       }
       Object.assign(look, { status: "error", advice: a });
-      if (a.step === "photo" && a.code === "INVALID_IMAGE_ID") state.photo.expiresAt = new Date(0).toISOString();
+      if (a.step === "photo" && a.code === "INVALID_IMAGE_ID") {
+        if (state.photo.model) state.photo.imageId = null;
+        else state.photo.expiresAt = new Date(0).toISOString();
+      }
       break;
     }
   }
@@ -752,7 +819,7 @@ function renderDecide() {
   const allGrid = `<ul class="all-looks" aria-label="All your looks">${ready.map((x) => {
     const t = voteTally(x.key);
     return `<li class="card">
-      <figure class="look"><img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="${LOOK()} of you wearing the ${h(x.title)}"><figcaption>${LOOK()}</figcaption></figure>
+      <figure class="look"><img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="${LOOK()} of you wearing the ${h(x.title)}"><figcaption>${lookLabel(state.looks[x.key])}</figcaption></figure>
       <p><strong>${h(x.title)}</strong>${x.price ? ` · ${money(x.price)}` : ""}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}</p>
       ${verdictButtons(x.key, x.title, true)}
     </li>`;
@@ -773,12 +840,12 @@ function renderDecide() {
       <div class="viewer">
         ${mode === "all" ? allGrid : `<div class="compare" id="compare" style="--pos:50%">
           <img class="before" src="${state.photo.preview}" alt="Your original photo">
-          <img class="after" src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}">
+          <img class="after" src="${h(absoluteUrl(l.resultUrl))}" alt="${lookLabel(l)} of you wearing the ${h(r.title)}">
           <div class="handle" aria-hidden="true"></div>
           <span class="tag-l">Before</span><span class="tag-r">After · AI</span>
           <input type="range" min="0" max="100" value="50" id="slider" aria-label="Before and after comparison" aria-valuetext="50% after">
         </div>
-        <p class="caption">${LOOK()} of the <strong>${h(r.title)}</strong> · made in ${secs(l.ms)} s · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
+        <p class="caption">${lookLabel(l)} of the <strong>${h(r.title)}</strong> · ${madeIn(l)} · real fit, colour and drape may differ. <a href="${h(absoluteUrl(l.resultUrl))}" target="_blank" rel="noopener">Open full size</a></p>
         ${verdictButtons(r.key, r.title)}
         ${tally.up + tally.down ? `<p class="votes"><strong>Friends:</strong> 👍 ${tally.up} · 👎 ${tally.down}${Object.keys(tally.tags).length ? " · " + Object.entries(tally.tags).map(([t, n]) => `${h(t)} ×${n}`).join(", ") : ""}</p>` : ""}`}
       </div>

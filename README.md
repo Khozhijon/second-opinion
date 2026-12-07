@@ -7,6 +7,7 @@ Second Opinion is a virtual fitting room built on the [Clothsy AI try-on API](ht
 Built for **HackTheFashion Global '26**, track **Try-On Commerce**.
 
 - Live demo: https://khozhijon.github.io/second-opinion/
+- No photo, no wait: https://khozhijon.github.io/second-opinion/#/tour (two finished looks on a synthetic model)
 - Demo store with the one-line widget: https://khozhijon.github.io/second-opinion/store/
 - Video: _(link added at submission)_
 
@@ -22,6 +23,7 @@ Online shoppers decide between pieces, not one item at a time, and they often as
 | Upload once | The shopper photo goes to `images.upload` once, and the `img_…` id is reused for every piece on the rail. Shop garments are uploaded once and cached for 23 h | `/api/photo`, `shopGarment()` |
 | Async + progress | `tryons.create` returns at once, and the browser polls `retrieve` every 2.5 s with a live timer and the final seconds per look | `/api/tryons`, `public/app.js` |
 | Idempotency | One key per shopper click (`photoNonce_itemKey_attempt`). Retries reuse it, so nothing starts or charges twice | `startLook()` |
+| Ready-made looks | Results the API has already made for a synthetic model and a shop piece are kept in the repo and shown at once, labelled "made earlier" with the time they took. They cost no credits, and "Run it live" makes a new one | `public/samples/`, `startLook()` |
 | Rate limits | A FIFO pacer keeps starts at or under 12 a minute; status checks are cached for 2 s per look and budgeted at 50 a minute for the whole server (Clothsy allows 60), so many shoppers polling at once never hit `RATE_LIMITED`. The SDK honours `Retry-After` | `server/guard.js`, `lookStatus()` |
 | Errors | Every API error code becomes plain advice with a next step ("use a full-length photo of just you", "save the image and upload it instead") | `server/advice.js` |
 | Product titles | The product name is always sent as `title` for better garment placement | `/api/tryons` |
@@ -99,7 +101,7 @@ The demo engine can show every error on purpose: a piece whose title contains "r
      data-price="58"></div>
 ```
 
-The button opens Second Opinion with that product already on the rail. The store page never holds a key and never calls Clothsy.
+The button opens Second Opinion in a side panel over the product page, with that product already on the rail, so the shopper never leaves the store (`data-open="page"` makes it a plain link). The store page never holds a key and never calls Clothsy.
 
 ## Privacy
 

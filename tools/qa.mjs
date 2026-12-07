@@ -204,13 +204,37 @@ try {
     await other.close();
   });
 
+  await step("quick tour: two ready-made looks with no try-on call, shareable", async () => {
+    const fresh = await browser.newContext();
+    const t = await fresh.newPage();
+    let calls = 0;
+    t.on("request", (r) => /\/api\/(tryons|model|photo)/.test(r.url()) && calls++);
+    await t.goto(base + "#/tour");
+    await t.waitForFunction(() => /2 of 2 ready/.test(document.querySelector("#fit-count")?.textContent || ""), null, { timeout: 15000 });
+    await t.getByText(/Ready at once · made earlier/).first().waitFor();
+    await t.getByRole("link", { name: /Compare & decide/ }).click();
+    await t.getByRole("button", { name: "Share my looks" }).click();
+    const link = await t.locator("#ask-out input").inputValue();
+    if (calls) throw new Error(`${calls} server calls in the tour`);
+    const friend = await fresh.newPage();
+    await friend.goto(link);
+    await friend.waitForFunction(() => [...document.querySelectorAll(".fvote img")].length === 2 && [...document.querySelectorAll(".fvote img")].every((i) => i.naturalWidth > 0));
+    await fresh.close();
+  });
+
   await step("demo store button opens the app with the product on the rail", async () => {
     await page.goto(base + "store/");
     const btn = page.getByRole("link", { name: /Try it on \+ ask a friend/ }).first();
     await btn.waitFor();
     const href = await btn.getAttribute("href");
     if (!/#\/start\?g=https/.test(href)) throw new Error(`bad href ${href}`);
+    await btn.click();
+    const panel = page.frameLocator("dialog.so-panel iframe");
+    await panel.getByRole("heading", { name: /Your photo|Build your rail/ }).waitFor();
+    if (!page.url().includes("/store/")) throw new Error("the shopper left the store page");
     if (shots) await page.screenshot({ path: join(shots, "09-store.png") });
+    await page.getByRole("button", { name: "Close the fitting room" }).click();
+    await page.locator("dialog.so-panel").waitFor({ state: "detached" });
   });
 
   await step("privacy page", async () => {

@@ -37,9 +37,13 @@ export const api = {
   getTryOn: (id) => call(`/api/tryons/${encodeURIComponent(id)}`),
 };
 
-/** Result URLs from the demo engine are relative to the API server. */
+/**
+ * Demo-engine result URLs ("/api/…") belong to the API server; a plain relative
+ * path ("samples/…") is a file of this site.
+ */
 export function absoluteUrl(u) {
   if (!u) return u;
   if (/^https?:\/\//.test(u)) return u;
+  if (!u.startsWith("/")) return new URL(u, document.baseURI).href;
   return (BASE || location.origin) + u;
 }

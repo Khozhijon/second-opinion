@@ -142,6 +142,7 @@ try {
     await page.evaluate(() => {
       const k = "second-opinion:v1";
       const s = JSON.parse(sessionStorage.getItem(k));
+      s.photo.model = null; // as for a shopper's own photo (a synthetic model is just uploaded again)
       s.photo.expiresAt = new Date(Date.now() - 1000).toISOString();
       sessionStorage.setItem(k, JSON.stringify(s));
     });

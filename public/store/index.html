@@ -35,7 +35,7 @@
     <div class="grid" id="grid"></div>
     <section class="code">
       <h2 style="font-family: Georgia, serif">Add it to your store</h2>
-      <p>One script tag, then a placeholder next to "Add to cart". No API key on the page, no tracking.</p>
+      <p>One script tag, then a placeholder next to "Add to cart". The fitting room opens in a side panel, so the shopper stays on your page. No API key on the page, no tracking.</p>
       <pre tabindex="0" role="region" aria-label="Embed code (scrolls sideways on small screens)"><code>&lt;script src="https://khozhijon.github.io/second-opinion/embed.js" defer&gt;&lt;/script&gt;
 
 &lt;div data-second-opinion
@@ -58,7 +58,7 @@
           '<img src="../' + it.image + '" alt="">' +
           "<h2></h2><p class=price></p>" +
           '<div class="row"><button class="cart" type="button">Add to cart</button>' +
-          '<div data-second-opinion data-target="_self"></div></div>';
+          '<div data-second-opinion></div></div>';
         el.querySelector("img").alt = it.title;
         el.querySelector("h2").textContent = it.title;
         el.querySelector(".price").textContent = "$" + it.price;
