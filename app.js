@@ -297,16 +297,19 @@ const madeFor = (items, model, shopId) => model && shopId && items.find((s) => s
 const lookLabel = (l) => (l?.instant ? "AI-generated try-on" : LOOK());
 const madeIn = (l) => (l.instant ? `made earlier in ${secs(l.ms)} s` : `made in ${secs(l.ms)} s`);
 
-// One click from the home page to two finished looks, no photo needed.
+// One click from the home page to finished looks, no photo needed.
 async function startTour() {
-  const items = (await samples()).filter((s) => s.person.endsWith("/model-a.jpg")).slice(0, MAX_RAIL);
+  // The model with the most finished looks.
+  const all = await samples();
+  const forModel = (m) => all.filter((s) => s.person.endsWith(`/${m.id}.jpg`));
+  const m = [...MODELS].sort((x, y) => forModel(y).length - forModel(x).length)[0];
+  const items = forModel(m).slice(0, MAX_RAIL);
   const cat = await loadShop();
   const rail = items
     .map((s) => cat.items.find((i) => s.garment.endsWith(`/${i.id}.jpg`)))
     .filter(Boolean)
     .map((i) => ({ key: rid(), source: "shop", shopId: i.id, title: i.title, thumb: i.image, price: i.price }));
   if (!rail.length) return go("/photo");
-  const m = MODELS[0];
   Object.assign(state, { photo: { preview: m.src, imageId: null, expiresAt: null, nonce: rid(6), model: m.id }, rail, looks: {}, decisions: {}, votes: [] });
   save();
   go("/fit");
@@ -333,7 +336,7 @@ async function renderHome() {
         <a class="btn primary" href="#/photo">Start with one photo</a>
         ${items.length ? `<a class="btn ghost" href="#/samples">See sample looks</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
       </div>
-      ${items.length ? `<p class="tour"><a href="#/tour">No photo? See two finished looks at once →</a></p>` : ""}
+      ${items.length ? `<p class="tour"><a href="#/tour">No photo? See four finished looks at once →</a></p>` : ""}
       <p class="fine">Adults only. Your photo is used for try-ons and nothing else. <a href="privacy.html">How we handle it</a>.</p>
     </div>
     <div class="hero-art" role="img" aria-label="A synthetic model next to a rail of three pieces marked Keep, Maybe and Skip, with friends' votes">
