@@ -255,3 +255,13 @@ test("a paused demo takes no shopper photo", async () => {
   assert.equal((await s.j("/api/health")).body.paused, true);
   await s.close();
 });
+
+test("uploads are counted: one visitor can't send pictures without limit", async () => {
+  const s = await boot({ UPLOADS_PER_VISITOR: "2" });
+  assert.equal((await photo(s.j)).status, 201);
+  assert.equal((await photo(s.j)).status, 201);
+  const r = await photo(s.j);
+  assert.equal(r.status, 429);
+  assert.equal(r.body.error.code, "UPLOAD_LIMIT");
+  await s.close();
+});

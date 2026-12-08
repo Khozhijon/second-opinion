@@ -10,13 +10,16 @@
 import { createHash } from "node:crypto";
 
 export class Guard {
-  constructor({ perVisitor = 4, dailyCap = 25, floor = 8, startsPerMinute = 12, checksPerMinute = 50, maxWaitMs = 40_000, now = () => Date.now() } = {}) {
+  constructor({ perVisitor = 4, dailyCap = 25, uploadsPerVisitor = 12, uploadsDaily = 200, floor = 8, startsPerMinute = 12, checksPerMinute = 50, maxWaitMs = 40_000, now = () => Date.now() } = {}) {
     this.perVisitor = perVisitor;
     this.dailyCap = dailyCap;
     this.checksPerMinute = checksPerMinute;
     this.checks = []; // timestamps of status checks sent to Clothsy
     this.total = { day: "", count: 0 }; // all visitors, this UTC day
     this.floor = floor;
+    this.uploadsPerVisitor = uploadsPerVisitor;
+    this.uploadsDaily = uploadsDaily;
+    this.uploads = { day: "", total: 0, by: new Map() };
     this.startsPerMinute = startsPerMinute;
     this.maxWaitMs = maxWaitMs;
     this.now = now;
@@ -50,6 +53,16 @@ export class Guard {
   #todayTotal() {
     if (this.total.day !== this.#day()) this.total = { day: this.#day(), count: 0 };
     return this.total.count;
+  }
+
+  /** Counts one picture upload; throws when this visitor, or everyone together, has sent too many today. */
+  takeUpload(visitor) {
+    const day = this.#day();
+    if (this.uploads.day !== day) this.uploads = { day, total: 0, by: new Map() };
+    const mine = this.uploads.by.get(visitor) || 0;
+    if (mine >= this.uploadsPerVisitor || this.uploads.total >= this.uploadsDaily) throw coded("UPLOAD_LIMIT", 429);
+    this.uploads.total += 1;
+    this.uploads.by.set(visitor, mine + 1);
   }
 
   charge(visitor, tryonId) {

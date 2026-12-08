@@ -46,6 +46,8 @@ export function createApp(env = process.env) {
   const guard = new Guard({
     perVisitor: Number(env.VISITOR_DAILY ?? 4),
     dailyCap: Number(env.DAILY_CAP ?? 25),
+    uploadsPerVisitor: Number(env.UPLOADS_PER_VISITOR ?? 12),
+    uploadsDaily: Number(env.UPLOADS_DAILY ?? 200),
     floor: Number(env.CREDIT_FLOOR ?? 8),
   });
   // How many proxies in front of us append to X-Forwarded-For (Render: 1).
@@ -186,6 +188,7 @@ export function createApp(env = process.env) {
       if (!/^image\/(jpeg|png)$/.test(type)) throw coded("UNSUPPORTED_IMAGE", 400);
       const bytes = await readBody(req);
       if (!bytes.length) throw coded("UNSUPPORTED_IMAGE", 400);
+      guard.takeUpload(visitor);
       const up = await clothsy.images.upload(bytes, { contentType: type });
       return sendJson(res, 201, { imageId: up.id, expiresAt: up.expiresAt });
     }

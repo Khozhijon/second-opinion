@@ -66,6 +66,11 @@ const ADVICE = {
     fix: "To keep the demo free for everyone, each visitor gets a few live try-ons a day. The sample looks are always open.",
     step: "samples",
   },
+  UPLOAD_LIMIT: {
+    title: "That's a lot of pictures for one day",
+    fix: "Uploads are limited each day. The shop pieces and sample looks stay open.",
+    step: "samples",
+  },
   DAILY_CAP: {
     title: "Today's live try-ons are used up",
     fix: "The free demo has a daily limit so it lasts for everyone. It resets at midnight UTC; the sample looks are always open.",

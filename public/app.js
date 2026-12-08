@@ -271,12 +271,13 @@ async function refreshHealth() {
       el.innerHTML = "Demo engine<span class=long> · not real try-ons</span>";
       el.className = "engine demo";
     } else if (!health.live) {
-      el.innerHTML = "Paused<span class=long> · sample looks open</span>";
+      el.innerHTML = "Sample mode<span class=long> · live try-ons paused</span>";
       el.className = "engine paused";
     } else {
       el.innerHTML = `Live<span class=long> · Clothsy AI</span> · ${health.visitorRemaining}/${health.perVisitor}<span class=long> try-ons left today</span>`;
       el.className = "engine live";
     }
+    leadWithTour();
   } catch {
     el.textContent = "Waking the fitting room…";
     el.className = "engine waking";
@@ -285,6 +286,19 @@ async function refreshHealth() {
 }
 
 // ----------------------------------------------------------------- home ----
+
+// While live try-ons are paused, the finished looks are the main thing to open.
+function leadWithTour() {
+  const tour = $("#cta-tour");
+  const start = $("#cta-start");
+  if (!tour || !start) return;
+  const first = !!health && health.engine !== "demo" && !health.live;
+  tour.classList.toggle("primary", first);
+  tour.classList.toggle("ghost", !first);
+  start.classList.toggle("primary", !first);
+  start.classList.toggle("ghost", first);
+  if (first) tour.parentElement.prepend(tour);
+}
 
 // Sample looks (real Clothsy results, kept in the repo) once they exist.
 let samplesP = null;
@@ -333,10 +347,9 @@ async function renderHome() {
       <h1>Try the whole cart on.<br>Then get a second opinion.</h1>
       <p class="lede">Online you guess, and wrong guesses go back. Add one photo, put up to four pieces on your rail, see every look side by side, and ask a friend before you pay.</p>
       <div class="cta-row">
-        <a class="btn primary" href="#/photo">Start with one photo</a>
-        ${items.length ? `<a class="btn ghost" href="#/samples">See sample looks</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
+        <a class="btn primary" href="#/photo" id="cta-start">Start with one photo</a>
+        ${items.length ? `<a class="btn ghost" href="#/tour" id="cta-tour">See finished looks, no photo</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
       </div>
-      ${items.length ? `<p class="tour"><a href="#/tour">No photo? See four finished looks at once →</a></p>` : ""}
       <p class="fine">Adults only. Your photo is used for try-ons and nothing else. <a href="privacy.html">How we handle it</a>.</p>
     </div>
     <div class="hero-art" role="img" aria-label="A synthetic model next to a rail of three pieces marked Keep, Maybe and Skip, with friends' votes">
@@ -346,6 +359,14 @@ async function renderHome() {
       </ul>
     </div>
   </section>
+  ${s0 ? `<section class="proof" aria-labelledby="proof-h">
+    <h2 id="proof-h">One product photo, one photo of a person, ${h(s0.seconds)} seconds</h2>
+    <div class="proof-row">
+      <figure><img src="${h(s0.garment)}" alt="Product photo: ${h(s0.title)}"><figcaption>The product</figcaption></figure>
+      <figure><img src="${h(s0.person)}" alt="Synthetic model before the try-on"><figcaption>Synthetic model</figcaption></figure>
+      <figure><img src="${h(s0.result)}" alt="AI-generated try-on of the ${h(s0.title)} on the synthetic model"><figcaption>AI try-on by Clothsy AI</figcaption></figure>
+    </div>
+  </section>` : ""}
   <section class="how-wrap">
     <ol class="how">
       <li><span>1</span><div><strong>One photo, once</strong><p>Uploaded a single time and reused for every piece, so each look starts fast.</p></div></li>
@@ -359,6 +380,7 @@ async function renderHome() {
     <div><h2>For stores</h2><p>One script tag adds "Try it on + ask a friend" to any product page. <a href="store/">See the demo store</a>.</p></div>
     <div><h2>For the planet</h2><p>A piece you skip before checkout is one that can't come back as a return.</p></div>
   </section>`;
+  leadWithTour();
 }
 
 // ---------------------------------------------------------------- photo ----
@@ -464,7 +486,9 @@ async function usePhoto(file, m) {
 async function loadShop() {
   if (!shop) {
     try {
-      shop = await api.shop();
+      const res = await fetch("shop/catalog.json");
+      if (!res.ok) throw new Error("shop");
+      shop = await res.json();
     } catch {
       return { items: [], offline: true };
     }
@@ -494,7 +518,7 @@ async function startFromParams(params) {
 
 async function renderRail(advice, focusSel) {
   const cat = await loadShop();
-  if (cat.offline && !advice) advice = { title: "The shop didn't load", fix: "The fitting room may be waking up. Reload in a moment, or add a product from any store below." };
+  if (cat.offline && !advice) advice = { title: "The shop didn't load", fix: "Check your connection and reload, or add a product from any store below." };
   const inRail = new Set(state.rail.filter((r) => r.shopId).map((r) => r.shopId));
   const full = state.rail.length >= MAX_RAIL;
   const made = await samples();
@@ -873,6 +897,11 @@ function renderDecide() {
           <button class="btn primary" id="ask">Share my looks</button>
           <p class="fine">Anyone with the link can see these looks until the images expire (24 hours).</p>
           <div id="ask-out"></div>
+          <details class="paste">
+            <summary>Got a reply link? Paste it here</summary>
+            <form id="paste-form"><label>Their reply link <input name="link" required inputmode="url" autocomplete="off"></label><button class="btn small">Add their votes</button></form>
+            <p class="fine" id="paste-out" role="status"></p>
+          </details>
         </div>
         ${notes.length ? `<div class="card notes"><h3>Notes from friends</h3>${notes.map((n) => `<p>${h(n)}</p>`).join("")}</div>` : ""}
         <div class="card summary">
@@ -938,6 +967,16 @@ function renderDecide() {
     }),
   );
   $("#name").addEventListener("change", (e) => { state.name = e.target.value.trim(); save(); });
+  $("#paste-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const data = String(new FormData(e.target).get("link")).trim().split("#/reply/")[1];
+    const reply = data && decode(data);
+    if (!reply?.items || !Object.keys(reply.items).some((k) => state.rail.some((x) => x.key === k))) {
+      $("#paste-out").textContent = data ? "Those votes are for a different set of looks." : "That isn't a reply link. It has “#/reply/” in it.";
+      return;
+    }
+    go(`/reply/${data}`);
+  });
   $("#ask").addEventListener("click", async () => {
     state.name = $("#name").value.trim();
     save();
@@ -1074,7 +1113,7 @@ function renderReply(data) {
   view().innerHTML = `
   <section class="step">
     <header class="step-head"><h1>${h(p.from || "Your friend")}'s votes</h1>
-    <p>Open this link in the browser where you made your looks to see the votes next to them.</p></header>
+    <p>To see these next to your looks, copy this page's address and paste it under “Got a reply link?” on your Compare page.</p></header>
     <ul class="all-looks" aria-label="Votes">${Object.entries(p.items).slice(0, MAX_RAIL).map(([k, v]) => {
       const img = safeImg(p.imgs?.[k]);
       return `<li class="card">
