@@ -1,11 +1,11 @@
 {
-  "note": "Demo shop. Photos are CC0 / public domain from Wikimedia Commons; see assets/garments/CREDITS.md. Prices are illustrative.",
+  "note": "Demo shop. Photos are CC0 / public domain from Wikimedia Commons; see assets/garments/CREDITS.md. Prices and size charts (garment chest/waist/hips in cm) are illustrative.",
   "items": [
-    { "id": "long-sleeve-tee", "title": "Everyday long-sleeve tee", "category": "Tops", "colour": "Pale grey", "price": 28, "image": "assets/garments/long-sleeve-tee.jpg" },
-    { "id": "v-neck-tee", "title": "Slim V-neck tee", "category": "Tops", "colour": "Charcoal", "price": 24, "image": "assets/garments/v-neck-tee.jpg" },
-    { "id": "knit-cardigan", "title": "Chunky knit cardigan", "category": "Knitwear", "colour": "Ivory", "price": 64, "image": "assets/garments/knit-cardigan.jpg" },
-    { "id": "denim-jacket", "title": "Light-wash denim jacket", "category": "Jackets", "colour": "Light blue", "price": 78, "image": "assets/garments/denim-jacket.jpg" },
-    { "id": "embroidered-smock", "title": "Embroidered smock dress", "category": "Dresses", "colour": "Cream", "price": 96, "image": "assets/garments/embroidered-smock.jpg" },
-    { "id": "block-print-tunic", "title": "Block-print boxy tunic", "category": "Tops", "colour": "Indigo and sand", "price": 58, "image": "assets/garments/block-print-tunic.jpg" }
+    { "id": "long-sleeve-tee", "title": "Everyday long-sleeve tee", "category": "Tops", "colour": "Pale grey", "price": 28, "image": "assets/garments/long-sleeve-tee.jpg", "cut": "regular", "sizes": "XS:92;S:98;M:104;L:112;XL:120" },
+    { "id": "v-neck-tee", "title": "Slim V-neck tee", "category": "Tops", "colour": "Charcoal", "price": 24, "image": "assets/garments/v-neck-tee.jpg", "cut": "close", "sizes": "XS:86;S:92;M:98;L:106;XL:114" },
+    { "id": "knit-cardigan", "title": "Chunky knit cardigan", "category": "Knitwear", "colour": "Ivory", "price": 64, "image": "assets/garments/knit-cardigan.jpg", "cut": "outer", "sizes": "S:104;M:112;L:120;XL:128" },
+    { "id": "denim-jacket", "title": "Light-wash denim jacket", "category": "Jackets", "colour": "Light blue", "price": 78, "image": "assets/garments/denim-jacket.jpg", "cut": "outer", "sizes": "S:102;M:108;L:116;XL:124" },
+    { "id": "embroidered-smock", "title": "Embroidered smock dress", "category": "Dresses", "colour": "Cream", "price": 96, "image": "assets/garments/embroidered-smock.jpg", "cut": "loose", "sizes": "S:106/104/114;M:114/112/122;L:122/120/130" },
+    { "id": "block-print-tunic", "title": "Block-print boxy tunic", "category": "Tops", "colour": "Indigo and sand", "price": 58, "image": "assets/garments/block-print-tunic.jpg", "cut": "loose", "sizes": "S:108;M:118;L:128" }
   ]
 }

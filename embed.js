@@ -3,7 +3,13 @@
  *
  *   <script src="https://khozhijon.github.io/second-opinion/embed.js" defer></script>
  *   <div data-second-opinion data-image="https://cdn.store.com/dress.jpg"
- *        data-title="Linen midi dress" data-price="89"></div>
+ *        data-title="Linen midi dress" data-price="89"
+ *        data-sizes="S:96;M:104;L:112" data-cut="regular"></div>
+ *
+ * data-sizes is optional: the garment's chest per size ("S:96;M:104"), or
+ * chest/waist/hips ("S:96/80/100"), in cm (data-unit="in" for inches).
+ * data-cut is close, regular, outer or loose. With it, shoppers get size
+ * advice; without it, none is made up.
  *
  * Each [data-second-opinion] element becomes a "Try it on + ask a friend"
  * button that opens Second Opinion in a side panel over the product page, with
@@ -49,6 +55,9 @@
     if (!image || !/^https:\/\//.test(image)) return;
     var q = new URLSearchParams({ g: image, t: el.getAttribute("data-title") || document.title });
     if (el.getAttribute("data-price")) q.set("p", el.getAttribute("data-price"));
+    [["data-sizes", "s"], ["data-cut", "c"], ["data-unit", "u"]].forEach(function (a) {
+      if (el.getAttribute(a[0])) q.set(a[1], el.getAttribute(a[0]));
+    });
     var a = document.createElement("a");
     a.className = "so-btn";
     a.href = app + "#/start?" + q.toString();

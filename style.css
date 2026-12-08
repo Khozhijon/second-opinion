@@ -336,3 +336,32 @@ body { min-height: calc(100vh / var(--zoom)); }
 .paste { margin-top: 12px; }
 .paste summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; min-height: 32px; }
 .paste form { display: grid; gap: 8px; margin-top: 8px; }
+
+.fit-panel h2 { margin: 0; }
+.fit-panel > .fine:first-of-type { margin: 0 0 6px; }
+.fit-head { font: 700 1.35rem/1.2 var(--serif); margin: 4px 0; }
+.fit-why { margin: 0 0 10px; font-size: 0.9rem; }
+.sizes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.sizes li { display: grid; justify-items: center; min-width: 46px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 0.8rem; }
+.sizes li.pick { border-color: var(--keep); box-shadow: 0 0 0 2px var(--keep); }
+.sizes li.no { color: var(--muted); background: transparent; }
+.sizes li.no strong, .sizes li.no span { text-decoration: line-through; }
+.fit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; margin: 8px 0; }
+.fit-fields label { display: grid; gap: 4px; font-size: 0.85rem; }
+.fit-fields input, .fit-fields select { min-height: 44px; width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font: inherit; background: #fff; color: var(--ink); }
+.fit-panel summary { cursor: pointer; font-size: 0.88rem; font-weight: 600; min-height: 32px; display: list-item; padding-top: 6px; }
+.fit-panel .cta-row { margin: 8px 0; align-items: center; }
+.fit-panel .linkish { margin: 0; min-height: 36px; }
+.size-line { margin: 0; font-weight: 700; color: var(--keep); font-size: 0.9rem; }
+.size-line small { font-weight: 400; color: var(--muted); }
+.ask .check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.85rem; }
+@media (forced-colors: active) { .sizes li.pick { outline: 3px solid CanvasText; } }
+.ask .check input { width: 20px; height: 20px; flex: none; accent-color: var(--keep); }
+/* Two thumbnails a row keeps the size advice on screen beside the picture. */
+@media (min-width: 900px) {
+  .side .thumbs { grid-template-columns: 1fr 1fr; }
+  .side .thumb { gap: 8px; }
+  .side .thumb img { width: 36px; height: 62px; }
+  .side .thumb strong { font-size: 0.82rem; line-height: 1.2; }
+  .side .thumb small { font-size: 0.74rem; }
+}
