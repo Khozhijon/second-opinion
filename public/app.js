@@ -800,7 +800,7 @@ function drawFit() {
   const avg = live.length ? live.reduce((s, l) => s + l.ms, 0) / live.length : 0;
   const instant = done.length - live.length;
   $("#fit-summary").textContent = working
-    ? `Trying on ${state.rail.length} piece${state.rail.length > 1 ? "s" : ""}. Each look usually takes 10–30 seconds; they run side by side.`
+    ? `Trying on ${state.rail.length} piece${state.rail.length > 1 ? "s" : ""}. Each look usually takes 15–50 seconds; they run side by side.`
     : done.length
       ? `${done.length} of ${state.rail.length} looks ready${live.length ? ` · average ${secs(avg)} s per live look` : ""}${instant ? ` · ${instant} shown at once, made earlier with Clothsy AI` : ""}.`
       : looks.length

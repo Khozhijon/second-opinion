@@ -21,6 +21,9 @@ test("says between sizes when two are about as good", () => {
   const v = advise(tee, { chest: 91 }); // S +7, M +13: both 3 from the aim of 10
   assert.equal(v.status, "between");
   assert.equal(explain(v).head, "Between S and M");
+  assert.equal(v.size, "M");
+  assert.match(explain(v).detail, /as close to what you like; we suggest M/);
+  assert.match(explain(advise(tee, { chest: 91.8 })).detail, /M is closer to what you like/);
 });
 
 test("says so when no size is big enough, or even the smallest is loose", () => {
