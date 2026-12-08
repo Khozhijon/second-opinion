@@ -122,10 +122,13 @@ export function createApp(env = process.env) {
   const cacheMs = Number(env.STATUS_CACHE_MS ?? 2000);
   async function lookStatus(id) {
     const c = looks.get(id);
-    if (c && (c.t.status !== "pending" || Date.now() - c.at < cacheMs)) return c.t;
+    if (c && c.t.status !== "pending") return c.t;
+    const spacing = guard.spacing(id, cacheMs);
+    if (c && Date.now() - c.at < spacing) return c.t;
     if (!guard.allowCheck()) return c?.t || { id, status: "pending", resultUrl: null };
     const t = await clothsy.tryons.retrieve(id);
     looks.set(id, { at: Date.now(), t });
+    if (t.status !== "pending") guard.settled(id);
     if (looks.size > 2000) for (const k of [...looks.keys()].slice(0, 500)) looks.delete(k);
     return t;
   }

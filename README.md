@@ -28,7 +28,7 @@ The demo shop's charts are illustrative. A store passes its own with `data-sizes
 
 ## New during the submission period (from 8 Dec 2026)
 
-First version 27–28 Nov, improved 7 Dec. Since submissions opened: size advice (above), pasting a friend's reply link, a clearer first screen, upload limits and a privacy-page correction. The commit history has the dates.
+First version 27–28 Nov, improved on 7 Dec and up to the opening of submissions (09:00 UTC, 8 Dec). Since then: size advice (above), a fairer pace for status checks, fixes for reloads and for live re-runs that hit a limit, and four finished looks on one model. The commit history has the dates.
 
 ## How it uses the Clothsy API
 
@@ -39,8 +39,8 @@ First version 27–28 Nov, improved 7 Dec. Since submissions opened: size advice
 | Async + progress | `tryons.create` returns at once, and the browser polls `retrieve` every 2.5 s with a live timer and the final seconds per look | `/api/tryons`, `public/app.js` |
 | Idempotency | One key per shopper click (`photoNonce_itemKey_attempt`). Retries reuse it, so nothing starts or charges twice | `startLook()` |
 | Ready-made looks | Results the API has already made for a synthetic model and a shop piece are kept in the repo and shown at once, labelled "made earlier" with the time they took. They cost no credits, and "Run it live" makes a new one | `public/samples/`, `startLook()` |
-| Rate limits | A FIFO pacer keeps starts at or under 12 a minute; status checks are cached for 2 s per look and budgeted at 50 a minute for the whole server (Clothsy allows 60), so many shoppers polling at once never hit `RATE_LIMITED`. The SDK honours `Retry-After` | `server/guard.js`, `lookStatus()` |
-| Errors | Every API error code becomes plain advice with a next step ("use a full-length photo of just you", "save the image and upload it instead") | `server/advice.js` |
+| Rate limits | A FIFO pacer keeps starts at or under 12 a minute; status checks are cached, shared out between the looks being polled (about every 5 s each when four are running) and capped at 50 a minute for the whole server (Clothsy allows 60). The SDK honours `Retry-After` | `server/guard.js`, `lookStatus()` |
+| Errors | The error codes a shopper can cause or run into become plain advice with a next step ("use a full-length photo of just you", "save the image and upload it instead") | `server/advice.js` |
 | Product titles | The product name is always sent as `title` for better garment placement | `/api/tryons` |
 | Consent | No upload before an explicit adult-and-consent checkbox; `consent: true` is sent only then. Or pick one of two **synthetic models** (fully AI-generated, labelled as such) to try the app without uploading yourself; the server uploads its own copy of the model, so no other image can pass as one | photo step, `/api/model` |
 | AI label | Every result is captioned "AI-generated try-on" and has matching alt text, as Clothsy's AI-label guide asks | all views |
@@ -81,7 +81,7 @@ CLOTHSY_API_KEY=clothsy_live_... npm start
 npm test                      # server, guard, error mapping, size advice (node:test)
 npx playwright install chromium   # once, for the two browser runs
 npm run dev & npm run qa      # whole shopper + friend flow in headless Chromium
-npm run qa:errors             # every error state + axe-core WCAG 2.1 AA scan of each view
+npm run qa:errors             # error states + axe-core WCAG 2.1 AA scans
 npm run qa:errors -- --mobile # the same on a 390×844 touch phone
 ```
 
@@ -89,7 +89,7 @@ The demo engine can show every error on purpose: a piece whose title contains "r
 
 ## Accessibility
 
-- Every view passes an automated axe-core WCAG 2.1 A/AA scan with zero violations on desktop and on a phone (`npm run qa:errors`), including the error states.
+- The states scanned by `npm run qa:errors` (each step, the friend page, sample looks, privacy and the error states) have zero automated axe-core WCAG 2.1 A/AA violations on desktop and on a phone.
 - Keyboard first: skip link, visible focus, focus moves to the new view on every step and stays on the control you used when a list redraws.
 - A polite live region announces what changed ("Linen shirt added to your rail. 2 of 4."), and the fitting room marks looks in progress with `aria-busy`.
 - The before/after slider is a real range input with a spoken value; toggles use `aria-pressed`; disabled links can't be followed by keyboard either.
@@ -99,7 +99,7 @@ The demo engine can show every error on purpose: a piece whose title contains "r
 
 | Situation | What the shopper sees |
 |---|---|
-| Any Clothsy error code | A plain title, the fix, and a button to the step that fixes it (`server/advice.js`) |
+| A Clothsy error | A plain title, the fix, and a button to retry or to go to the step that fixes it (`server/advice.js`); codes only a developer could cause get a plain "try again" |
 | A look fails mid-way | "That look didn't finish", the credit is returned, and "Try again" starts a fresh attempt |
 | Free server asleep | "Waking the fitting room…" while the browser waits up to 90 s, instead of an error |
 | Offline | A notice; looks in progress carry on when the connection returns |

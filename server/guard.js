@@ -15,6 +15,7 @@ export class Guard {
     this.dailyCap = dailyCap;
     this.checksPerMinute = checksPerMinute;
     this.checks = []; // timestamps of status checks sent to Clothsy
+    this.polled = new Map(); // pending try-on id -> when a browser last asked about it
     this.total = { day: "", count: 0 }; // all visitors, this UTC day
     this.floor = floor;
     this.uploadsPerVisitor = uploadsPerVisitor;
@@ -100,6 +101,23 @@ export class Guard {
     if (!visitor) return;
     this.owner.delete(tryonId);
     this.#giveBack(visitor);
+  }
+
+  /**
+   * How old a pending answer may get before Clothsy is asked again. The looks
+   * being polled right now share the minute's budget, so it doesn't run out
+   * half-way and leave finished looks showing as pending.
+   */
+  spacing(id, baseMs) {
+    const t = this.now();
+    this.polled.set(id, t);
+    for (const [k, at] of this.polled) if (t - at > 10_000) this.polled.delete(k);
+    const n = this.polled.size;
+    return n > 1 ? Math.max(baseMs, Math.ceil((60_000 / this.checksPerMinute) * n)) : baseMs;
+  }
+
+  settled(id) {
+    this.polled.delete(id);
   }
 
   /** True if a status check may go to Clothsy now (and counts it); false means answer from cache. */

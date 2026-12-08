@@ -98,7 +98,7 @@ try {
 
   await step("fitting room: all looks finish with timings", async () => {
     await page.getByRole("link", { name: /Try 4 on/ }).click();
-    await page.getByText(/Fitting…|Starting…|In the queue…/).first().waitFor();
+    await page.getByText(/Fitting…|Starting…|Sending to the fitting room…/).first().waitFor();
     await snap("04-fitting");
     await page.waitForFunction(() => /4 of 4 ready/.test(document.querySelector("#fit-count")?.textContent || ""), null, { timeout: 90000 });
     await snap("05-ready");

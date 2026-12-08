@@ -1,9 +1,10 @@
-// Devpost gallery images (3:2) from the running app, using only ready-made looks,
-// so it starts no try-on.
+// Devpost gallery images (3:2) and the video's first card, from the running app,
+// using only ready-made looks, so it starts no try-on.
 //   node tools/gallery.mjs [baseUrl] [--out=dir]
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -32,6 +33,37 @@ const size = async (page) => {
   await page.locator("#fit-form input[name=chest]").fill("88");
   await page.getByRole("button", { name: "Show my size" }).click();
 };
+
+// 0. What goes in and what comes out: real try-ons with their measured times.
+// Also the video's first frame.
+const made = (await (await fetch(base + "samples/samples.json")).json()).items;
+const pick = (file) => made.find((m) => m.result === `samples/${file}.jpg`);
+const pair = (m) =>
+  `<figure><div><img class="in" src="${base}${m.garment}"><img src="${base}${m.result}"></div><figcaption><b>${m.title}</b> · ${m.seconds} s${m.note ? "<br><small>uploaded, not in the shop</small>" : ""}</figcaption></figure>`;
+const proof = async (name, size, scale, files, head, foot, css) => {
+  const page = await (await browser.newContext({ viewport: size, deviceScaleFactor: scale })).newPage();
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;width:${size.width}px;height:${size.height}px;background:#f6f1ea;color:#1d1a17;display:flex;flex-direction:column;justify-content:center;align-items:center;font:18px system-ui,sans-serif}
+    h1{margin:0;font-family:Georgia,serif} p{margin:0;color:#6b625a}
+    main{display:grid;justify-content:center} figure{margin:0;text-align:center} figure div{display:flex;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.08)}
+    img{display:block;object-fit:contain} img.in{background:#fff} figcaption{margin-top:8px} small{color:#a8492a} ${css}
+  </style>${head}<main>${files.map((f) => pair(pick(f))).join("")}</main>${foot}`, { waitUntil: "load" });
+  await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth));
+  await page.screenshot({ path: name });
+};
+await proof(
+  join(out, "0-product-to-try-on.png"), { width: 1440, height: 960 }, 2,
+  ["model-a-embroidered-smock", "model-a-knit-cardigan", "model-a-block-print-tunic", "model-a-own-shirt", "model-a-v-neck-tee", "model-b-denim-jacket"],
+  `<h1>Product photo in, try-on out</h1><p>Real Clothsy AI results on synthetic models, with the seconds each one took</p>`, "",
+  `h1{font-size:40px} p{margin:6px 0 22px} main{grid-template-columns:repeat(3,auto);gap:18px 36px} img{width:200px;height:350px}`,
+);
+await proof(
+  fileURLToPath(new URL("../../video/cards/0-grid.png", import.meta.url)), { width: 1920, height: 1080 }, 1,
+  ["model-a-embroidered-smock", "model-a-knit-cardigan", "model-a-block-print-tunic", "model-a-own-shirt"],
+  `<h1>Second Opinion</h1><p class="tag">Try the whole cart on. Then get a second opinion.</p>`,
+  `<p class="foot">Product photo and the Clothsy AI try-on made from it · synthetic model, not a real person</p>`,
+  `h1{font-size:92px} .tag{font-size:36px;color:#1d1a17;margin:6px 0 52px} .foot{margin-top:44px;font-size:24px} main{grid-template-columns:repeat(4,auto);gap:24px} img{width:222px;height:389px} figcaption{font-size:21px;max-width:444px;line-height:1.3} figure{align-self:start}`,
+);
 
 // 1. The decision: before/after, the size and the friend box.
 await tour(p);

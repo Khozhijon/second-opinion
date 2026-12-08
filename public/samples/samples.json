@@ -56,6 +56,14 @@
       "person": "assets/models/model-a.jpg",
       "result": "samples/model-a-block-print-tunic.jpg",
       "seconds": 49.7
+    },
+    {
+      "title": "Embroidered shirt",
+      "garment": "samples/own-shirt-product.jpg",
+      "person": "assets/models/model-a.jpg",
+      "result": "samples/model-a-own-shirt.jpg",
+      "seconds": 52.1,
+      "note": "uploaded photo, not in the shop"
     }
   ]
 }

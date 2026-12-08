@@ -265,3 +265,26 @@ test("uploads are counted: one visitor can't send pictures without limit", async
   assert.equal(r.body.error.code, "UPLOAD_LIMIT");
   await s.close();
 });
+
+test("four looks polled for 90 seconds never run the status budget dry", () => {
+  let now = 0;
+  const guard = new Guard({ now: () => now });
+  const asked = new Map(); // id -> when Clothsy was last asked
+  let longest = 0;
+  let refused = 0;
+  for (; now <= 90_000; now += 2500) {
+    for (const id of ["a", "b", "c", "d"]) {
+      const last = asked.get(id);
+      const spacing = guard.spacing(id, 2000);
+      if (last !== undefined && now - last < spacing) continue;
+      if (!guard.allowCheck()) {
+        refused += 1;
+        continue;
+      }
+      if (last !== undefined) longest = Math.max(longest, now - last);
+      asked.set(id, now);
+    }
+  }
+  assert.equal(refused, 0);
+  assert.ok(longest <= 7500, `a look went unchecked for ${longest} ms`);
+});

@@ -186,6 +186,50 @@ try {
     await page.getByText("Back online.").waitFor();
   });
 
+  await step("nothing is lost: a refused live run, a reload mid-start, the tour over your own votes", async () => {
+    const own = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1366, height: 900 } });
+    const t = await own.newPage();
+    const count = (text) => t.waitForFunction((want) => document.querySelector("#fit-count")?.textContent?.includes(want), text, { timeout: 30000 });
+
+    // A live run over a ready-made look hits the daily limit: the look stays.
+    await t.route("**/api/health", async (route) => {
+      const real = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...real, live: true } });
+    });
+    await t.route("**/api/tryons", (route) =>
+      route.fulfill({ status: 429, json: { error: { code: "VISITOR_LIMIT", title: "That's today's try-ons for this device", fix: "Try tomorrow.", step: "samples" } } }));
+    await t.goto(base + "#/tour");
+    await count("4 of 4 ready");
+    await t.getByRole("button", { name: "Run it live" }).first().click();
+    await t.getByText(/Keeping the look made earlier/).waitFor();
+    await count("4 of 4 ready");
+    await t.unroute("**/api/tryons");
+
+    // Reload while the start is still unanswered: it is sent again and finishes.
+    await t.goto(base + "#/rail");
+    await t.locator("#by-url").waitFor();
+    while (await t.locator("[data-remove]").count()) await t.locator("[data-remove]").first().click();
+    await t.locator("#by-url input[name=url]").fill("https://example.com/shirt.jpg");
+    await t.locator("#by-url input[name=title]").fill("Linen shirt");
+    await t.locator("#by-url button").click();
+    await t.route("**/api/tryons", () => {});
+    await t.goto(base + "#/fit");
+    await t.getByText(/Starting…|Sending to the fitting room…/).first().waitFor();
+    await t.unroute("**/api/tryons");
+    await t.reload();
+    await count("1 of 1 ready");
+
+    // Friends have voted: the example may not replace the rail without asking.
+    await t.evaluate(() => window.__so.state().votes.push({ from: "Sam", votes: {} }));
+    let asked = 0;
+    t.on("dialog", (d) => { asked += 1; d.dismiss(); });
+    await t.evaluate(() => (location.hash = "#/tour"));
+    await t.waitForFunction(() => location.hash === "#/rail");
+    const left = await t.evaluate(() => window.__so.state().rail.map((r) => r.title).join());
+    await own.close();
+    if (asked !== 1 || left !== "Linen shirt") throw new Error(`asked ${asked} times, rail: ${left}`);
+  });
+
   await step("a11y: friend view, samples, privacy", async () => {
     const payload = Buffer.from(JSON.stringify({ v: 1, from: "Sam", looks: [{ k: "abc12345", t: "Linen shirt", r: base + "assets/garment-placeholder.svg" }] })).toString("base64url");
     await page.goto(base + "#/friend/" + payload);
