@@ -222,6 +222,53 @@ try {
     await fresh.close();
   });
 
+  await step("fit check: a size from the chart, kept in the browser, shared only on request", async () => {
+    const fresh = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1366, height: 900 } });
+    const t = await fresh.newPage();
+    const sent = [];
+    t.on("request", (r) => sent.push(`${r.url()} ${r.postData() || ""}`));
+    await t.goto(base + "#/tour");
+    await t.waitForFunction(() => /4 of 4 ready/.test(document.querySelector("#fit-count")?.textContent || ""), null, { timeout: 15000 });
+    await t.getByRole("link", { name: /Compare & decide/ }).click();
+    await t.getByText("Add your chest measurement").first().waitFor();
+    await t.locator("#fit-form input[name=chest]").fill("93.4");
+    await t.getByRole("button", { name: "Show my size" }).click();
+    const head = await t.locator("#fit-head").textContent();
+    if (!/^(Take|Between|Even|Not made)/.test(head)) throw new Error(`no verdict: ${head}`);
+    if (sent.some((s) => s.includes("93.4"))) throw new Error("a measurement left the browser");
+    await t.getByRole("button", { name: "Share my looks" }).click();
+    const plain = await t.locator("#ask-out input").inputValue();
+    await t.locator("#share-sizes").check();
+    await t.getByRole("button", { name: "Share my looks" }).click();
+    await t.waitForFunction((old) => document.querySelector("#ask-out input").value !== old, plain);
+    const withSizes = await t.locator("#ask-out input").inputValue();
+    if (shots) await t.screenshot({ path: join(shots, `${mobile ? "m-" : ""}10-fit.png`) });
+    const friend = await fresh.newPage();
+    await friend.goto(plain);
+    await friend.locator(".fvote").first().waitFor();
+    if (await friend.getByText(/Suggested size/).count()) throw new Error("size shared without the tick");
+    await friend.goto(withSizes);
+    await friend.getByText(/Suggested size/).first().waitFor();
+    // The reply comes back as a pasted link.
+    await friend.getByRole("button", { name: /Keep it/ }).first().click();
+    await friend.getByRole("button", { name: "Send my votes back" }).click();
+    const reply = await friend.locator("#send-out input").inputValue();
+    await t.locator(".paste summary").click();
+    await t.locator("#paste-form input").fill(reply);
+    await t.getByRole("button", { name: "Add their votes" }).click();
+    await t.getByText(/Friends:|👍1/).first().waitFor();
+    await fresh.close();
+    return { verdict: head };
+  });
+
+  await step("a store's size chart travels with its product", async () => {
+    const fresh = await browser.newContext();
+    const t = await fresh.newPage();
+    await t.goto(base + "#/start?g=" + encodeURIComponent("https://example.com/linen.jpg") + "&t=Linen&s=" + encodeURIComponent("S:38;M:41") + "&u=in&c=regular");
+    await t.waitForFunction(() => window.__so.state().rail[0]?.sizes === "S:38;M:41" && window.__so.state().rail[0].sizeUnit === "in");
+    await fresh.close();
+  });
+
   await step("demo store button opens the app with the product on the rail", async () => {
     await page.goto(base + "store/");
     const btn = page.getByRole("link", { name: /Try it on \+ ask a friend/ }).first();

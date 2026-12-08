@@ -1,6 +1,7 @@
 import { api, absoluteUrl, ApiError } from "./lib/api.js";
 import { prepareImage } from "./lib/photo.js";
 import { decode, linkTo, shareLink } from "./lib/share.js";
+import { advise, bodyFrom, explain, fromCm, parseSizes, toCm, CUTS, PREFS } from "./lib/fit.js";
 
 // ---------------------------------------------------------------- state ----
 
@@ -23,6 +24,9 @@ const blank = () => ({
   decisions: {}, // key -> keep|maybe|skip
   votes: [], // { from, at, items: { key: { v: 1|-1, tags: [] } }, note }
   name: "",
+  // For size advice. Stays in this browser; typed in the chosen unit.
+  fit: { unit: "cm", chest: "", waist: "", hips: "", pref: "regular", example: false },
+  shareSizes: false,
 });
 
 let state = load();
@@ -345,7 +349,7 @@ async function renderHome() {
     <div class="hero-copy">
       <p class="eyebrow">Virtual fitting room · powered by Clothsy AI</p>
       <h1>Try the whole cart on.<br>Then get a second opinion.</h1>
-      <p class="lede">Online you guess, and wrong guesses go back. Add one photo, put up to four pieces on your rail, see every look side by side, and ask a friend before you pay.</p>
+      <p class="lede">Online you guess, and wrong guesses go back. Add one photo, put up to four pieces on your rail, see every look side by side, check your size, and ask a friend before you pay.</p>
       <div class="cta-row">
         <a class="btn primary" href="#/photo" id="cta-start">Start with one photo</a>
         ${items.length ? `<a class="btn ghost" href="#/tour" id="cta-tour">See finished looks, no photo</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
@@ -371,7 +375,7 @@ async function renderHome() {
     <ol class="how">
       <li><span>1</span><div><strong>One photo, once</strong><p>Uploaded a single time and reused for every piece, so each look starts fast.</p></div></li>
       <li><span>2</span><div><strong>A rail, not a single item</strong><p>Pick up to four pieces from the shop, or paste any product image from any store.</p></div></li>
-      <li><span>3</span><div><strong>Compare, then decide</strong><p>Before-and-after for every look. Keep, maybe or skip.</p></div></li>
+      <li><span>3</span><div><strong>Compare, size, decide</strong><p>Before-and-after for every look, and your size from the size chart. Keep, maybe or skip.</p></div></li>
       <li><span>4</span><div><strong>Ask a friend</strong><p>A private link with your looks. Their votes come back to you. Nothing is stored on our server.</p></div></li>
     </ol>
   </section>
@@ -502,12 +506,21 @@ async function startFromParams(params) {
   const g = params.get("g");
   const ownId = OWN_SHOP.some((base) => g?.startsWith(base)) ? g.split("/").pop().replace(/\.jpg$/, "") : null;
   const own = ownId && (await loadShop()).items.find((i) => i.id === ownId);
+  const sizes = (params.get("s") || "").slice(0, 300);
+  const sizeUnit = params.get("u") === "in" ? "in" : "cm";
+  const cut = Object.hasOwn(CUTS, params.get("c") || "") ? params.get("c") : "regular";
+  const chart = parseSizes(sizes, sizeUnit) ? { sizes, sizeUnit, cut } : {};
+  const known = !own && state.rail.find((r) => r.url === g);
+  if (known) {
+    Object.assign(known, chart);
+    save();
+  }
   if (own && !state.rail.some((r) => r.shopId === own.id) && state.rail.length < MAX_RAIL) {
     state.rail.push({ key: rid(), source: "shop", shopId: own.id, title: own.title, thumb: own.image, price: own.price });
     save();
     toast("Added to your rail from the store.");
   } else if (!own && g && /^https:\/\//.test(g) && !state.rail.some((r) => r.url === g) && state.rail.length < MAX_RAIL) {
-    state.rail.push({ key: rid(), source: "url", url: g, title: (params.get("t") || "Product").slice(0, 120), thumb: g, price: Number(params.get("p")) || undefined });
+    state.rail.push({ key: rid(), source: "url", url: g, title: (params.get("t") || "Product").slice(0, 120), thumb: g, price: Number(params.get("p")) || undefined, ...chart });
     save();
     toast("Added to your rail from the store.");
   } else if (g && state.rail.length >= MAX_RAIL && !state.rail.some((r) => r.url === g || (own && r.shopId === own.id))) {
@@ -630,6 +643,88 @@ async function renderRail(advice, focusSel) {
   refocus(focusSel);
 }
 
+// ----------------------------------------------------------------- size ----
+
+const EXAMPLE_BODY = { chest: 92, waist: 74, hips: 98 };
+
+// The size chart for a piece on the rail: the shop's, or one the store sent.
+function chartFor(r) {
+  const item = r.source === "shop" ? shop?.items.find((i) => i.id === r.shopId) : r;
+  const sizes = item?.sizes && parseSizes(item.sizes, item.sizeUnit);
+  if (!sizes) return null;
+  return { cut: item.cut, sizes, from: r.source === "shop" ? "the demo shop's illustrative size chart" : "the store's size chart" };
+}
+const verdictFor = (r) => advise(chartFor(r), bodyFrom(state.fit, state.fit.unit), state.fit.pref);
+
+// A few words for cards and lists; empty until there is something to say.
+function sizeShort(r) {
+  const v = verdictFor(r);
+  if (v.status === "between") return `Size ${v.small.label} or ${v.large.label}`;
+  if (v.size) return `Size ${v.size}`;
+  return v.status === "small" ? "Not made in your size" : "";
+}
+
+function fitPanel(r) {
+  const f = state.fit;
+  const chart = chartFor(r);
+  const v = verdictFor(r);
+  const words = explain(v, f.unit);
+  const unitName = f.unit === "in" ? "inches" : "cm";
+  const field = (name, label) => `<label>${label} <input name="${name}" inputmode="decimal" maxlength="6" autocomplete="off" value="${h(f[name])}"></label>`;
+  const typed = f.chest && !bodyFrom(f, f.unit).chest;
+  const form = `<form id="fit-form">
+      <div class="fit-fields">${field("chest", "Your chest")}
+        <label>Unit <select name="unit"><option value="cm" ${f.unit === "cm" ? "selected" : ""}>cm</option><option value="in" ${f.unit === "in" ? "selected" : ""}>inches</option></select></label>
+        <label>I like it <select name="pref">${PREFS.map((p) => `<option ${f.pref === p ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+      </div>
+      <details ${f.waist || f.hips ? "open" : ""}><summary>Waist and hips (optional)</summary><div class="fit-fields">${field("waist", "Waist")}${field("hips", "Hips")}</div></details>
+      <div class="cta-row"><button class="btn small primary">Show my size</button><button type="button" class="linkish" id="fit-example">Use example numbers</button></div>
+    </form>`;
+  const rows = v.rows
+    ? `<ul class="sizes" aria-label="Room at the chest in each size, in ${unitName}">${v.rows.map((x) => `<li class="${x.label === v.size ? "pick" : ""} ${x.fits ? "" : "no"}"><strong>${h(x.label)}</strong><span>${x.room < 0 ? "−" : "+"}${fromCm(Math.abs(x.room), f.unit)}</span><span class="sr-only">${x.fits ? (x.label === v.size ? "suggested" : "wearable") : "too tight"}</span></li>`).join("")}</ul>
+       <p class="fine">Room at the chest in each size, in ${unitName}. Crossed out: too tight.</p>`
+    : "";
+  return `<div class="card fit-panel">
+    <h2>Which size?</h2>
+    <p class="fine">${h(r.title)}</p>
+    ${chart ? `<p class="fit-head" id="fit-head" tabindex="-1">${h(words.head)}</p><p class="fit-why">${h(words.detail)}</p>` : `<p class="fit-head">${h(words.head)}</p><p class="fit-why">${h(words.detail)}</p>`}
+    ${typed ? `<p class="advice" role="alert">That chest number doesn't look right in ${unitName}. Check the unit.</p>` : ""}
+    ${rows}
+    ${!chart ? "" : v.status === "need-measure" ? form : `<details class="fit-edit"><summary>Change my measurements</summary>${form}</details>`}
+    ${chart ? `<p class="fine">${f.example && v.rows ? "<strong>Example numbers, not yours.</strong> " : ""}From ${chart.from} and your numbers, not from the picture: the picture doesn't change with size. Your numbers stay in this browser.</p>` : ""}
+  </div>`;
+}
+
+function wireFitPanel(r) {
+  const form = $("#fit-form");
+  if (!form) return;
+  const show = (values) => {
+    Object.assign(state.fit, values);
+    save();
+    renderDecide();
+    refocus("#fit-head");
+    const words = explain(verdictFor(r), state.fit.unit);
+    announce(`${words.head}. ${words.detail}`);
+  };
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    show({ ...Object.fromEntries(new FormData(form)), example: false });
+  });
+  // Changing the unit converts what is already typed.
+  let unit = state.fit.unit;
+  form.elements.unit.addEventListener("change", (e) => {
+    for (const name of ["chest", "waist", "hips"]) {
+      const n = Number(form.elements[name].value.replace(",", "."));
+      if (n) form.elements[name].value = fromCm(toCm(n, unit), e.target.value);
+    }
+    unit = e.target.value;
+  });
+  $("#fit-example").addEventListener("click", () => {
+    const u = form.elements.unit.value;
+    show({ unit: u, pref: form.elements.pref.value, ...Object.fromEntries(Object.entries(EXAMPLE_BODY).map(([k, cm]) => [k, String(fromCm(cm, u))])), example: true });
+  });
+}
+
 // -------------------------------------------------------- fitting room ----
 
 let loop = null;
@@ -658,6 +753,7 @@ function renderFit() {
     </div>
   </section>`;
   drawFit();
+  if (!shop) loadShop().then(drawFit); // size charts for the cards
   for (const r of state.rail) {
     const l = state.looks[r.key];
     if (!l || l.status === "idle") startLook(r);
@@ -675,7 +771,7 @@ function drawFit() {
       let body;
       if (l.status === "success") {
         body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}" loading="lazy"><figcaption>${lookLabel(l)}</figcaption></figure>
-          ${l.instant ? `<p class="time done">Ready at once · ${madeIn(l)}</p>${health?.live ? `<button class="btn small ghost" data-retry="${r.key}">Run it live</button>` : ""}` : `<p class="time done">Ready in ${secs(l.ms)} s</p>`}`;
+          ${l.instant ? `<p class="time done">Ready at once · ${madeIn(l)}</p>${health?.live ? `<button class="btn small ghost" data-retry="${r.key}">Run it live</button>` : ""}` : `<p class="time done">Ready in ${secs(l.ms)} s</p>`}${sizeShort(r) ? `<p class="size-line">${h(sizeShort(r))}</p>` : ""}`;
       } else if (l.status === "failed" || l.status === "error") {
         body = `<div class="look placeholder"><img src="${h(r.thumb)}" alt="" class="ghost-garment"></div>
           ${adviceBox(l.advice)}
@@ -833,6 +929,8 @@ function voteTally(key) {
 function renderDecide() {
   const ready = readyLooks();
   if (!current || !ready.some((r) => r.key === current)) current = ready[0].key;
+  // Size charts arrive with the shop list; draw again once it is here.
+  if (!shop) loadShop().then(() => shop && route().path === "/decide" && renderDecide());
   const r = ready.find((x) => x.key === current);
   const l = state.looks[r.key];
   const tally = voteTally(r.key);
@@ -849,7 +947,7 @@ function renderDecide() {
     const t = voteTally(x.key);
     return `<li class="card">
       <figure class="look"><img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="${LOOK()} of you wearing the ${h(x.title)}"><figcaption>${lookLabel(state.looks[x.key])}</figcaption></figure>
-      <p><strong>${h(x.title)}</strong>${x.price ? ` · ${money(x.price)}` : ""}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}</p>
+      <p><strong>${h(x.title)}</strong>${x.price ? ` · ${money(x.price)}` : ""}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}${sizeShort(x) ? `<br><span class="size-line">${h(sizeShort(x))}</span>` : ""}</p>
       ${verdictButtons(x.key, x.title, true)}
     </li>`;
   }).join("")}</ul>`;
@@ -886,14 +984,16 @@ function renderDecide() {
             const t = voteTally(x.key);
             return `<li><button class="thumb ${x.key === current ? "on" : ""}" data-look="${x.key}" ${x.key === current ? 'aria-current="true"' : ""}>
               <img src="${h(absoluteUrl(state.looks[x.key].resultUrl))}" alt="">
-              <span><strong>${h(x.title)}</strong><small>${d ? { keep: "✓ Keep", maybe: "? Maybe", skip: "✕ Skip" }[d] : "Undecided"}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}</small></span>
+              <span><strong>${h(x.title)}</strong><small>${d ? { keep: "✓ Keep", maybe: "? Maybe", skip: "✕ Skip" }[d] : "Undecided"}${t.up + t.down ? ` · 👍${t.up} 👎${t.down}` : ""}${sizeShort(x) ? ` · ${h(sizeShort(x))}` : ""}</small></span>
             </button></li>`;
           }).join("")}
         </ul>
+        ${fitPanel(r)}
         <div class="card ask">
           <h2>Ask a friend</h2>
           <p>${undecided ? `Not sure about ${undecided === 1 ? "one of them" : `${undecided} of them`}? ` : ""}Send a private link with these ${ready.length} looks. Your friend votes and sends a link back. Nothing is stored on our server.</p>
           <label>Your first name (optional) <input id="name" maxlength="30" value="${h(state.name)}" placeholder="e.g. Sam"></label>
+          ${ready.some((x) => verdictFor(x).size) ? `<label class="check"><input type="checkbox" id="share-sizes" ${state.shareSizes ? "checked" : ""}><span>Show my friend the suggested sizes (never my measurements)</span></label>` : ""}
           <button class="btn primary" id="ask">Share my looks</button>
           <p class="fine">Anyone with the link can see these looks until the images expire (24 hours).</p>
           <div id="ask-out"></div>
@@ -906,7 +1006,7 @@ function renderDecide() {
         ${notes.length ? `<div class="card notes"><h3>Notes from friends</h3>${notes.map((n) => `<p>${h(n)}</p>`).join("")}</div>` : ""}
         <div class="card summary">
           <h2>Your decision</h2>
-          <p><strong>Keeping ${kept.length}</strong>${keptTotal ? ` · ${money(keptTotal)}` : ""}${kept.length ? `: ${kept.map((x) => h(x.title)).join(", ")}` : ""}</p>
+          <p><strong>Keeping ${kept.length}</strong>${keptTotal ? ` · ${money(keptTotal)}` : ""}${kept.length ? `: ${kept.map((x) => h(x.title) + (verdictFor(x).size ? ` (size ${h(verdictFor(x).size)})` : "")).join(", ")}` : ""}</p>
           <p><strong>${skipped.length} skipped</strong>${skipped.length ? ` before checkout: no money spent, nothing to send back.` : "."}</p>
           ${kept.length ? `<button class="btn primary small" id="list">Copy my shopping list</button><div id="list-out"></div>` : `<p class="fine">Mark a piece Keep to build your shopping list.</p>`}
           <button class="linkish" id="restart">Start over</button>
@@ -929,7 +1029,7 @@ function renderDecide() {
     }),
   );
   $("#list")?.addEventListener("click", async (e) => {
-    const lines = kept.map((x) => `- ${x.title}${x.price ? ` (${money(x.price)})` : ""}${x.url ? `: ${x.url}` : ""}`);
+    const lines = kept.map((x) => `- ${x.title}${verdictFor(x).size ? `, size ${verdictFor(x).size}` : ""}${x.price ? ` (${money(x.price)})` : ""}${x.url ? `: ${x.url}` : ""}`);
     const text = `My Second Opinion shopping list\n${lines.join("\n")}${keptTotal ? `\nTotal ${money(keptTotal)}` : ""}`;
     try {
       await navigator.clipboard.writeText(text);
@@ -966,6 +1066,8 @@ function renderDecide() {
       refocus(current === it.key ? `[data-decide="${b.dataset.decide}"]` : "#slider");
     }),
   );
+  wireFitPanel(r);
+  $("#share-sizes")?.addEventListener("change", (e) => { state.shareSizes = e.target.checked; save(); });
   $("#name").addEventListener("change", (e) => { state.name = e.target.value.trim(); save(); });
   $("#paste-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -983,7 +1085,7 @@ function renderDecide() {
     const payload = {
       v: 1,
       from: state.name || undefined,
-      looks: ready.map((x) => ({ k: x.key, t: x.title, r: absoluteUrl(state.looks[x.key].resultUrl) })),
+      looks: ready.map((x) => ({ k: x.key, t: x.title, r: absoluteUrl(state.looks[x.key].resultUrl), s: (state.shareSizes && verdictFor(x).size) || undefined })),
     };
     const url = linkTo("friend", payload);
     const how = await shareLink(url, { title: "Second opinion?", text: `${state.name || "I"} need${state.name ? "s" : ""} your second opinion on ${ready.length} looks.` });
@@ -1012,7 +1114,7 @@ function renderFriend(data) {
   }
   const looks = p.looks
     .slice(0, MAX_RAIL)
-    .map((l) => ({ k: String(l.k || "").slice(0, 20), t: String(l.t || "A look").slice(0, 120), r: safeImg(l.r) }))
+    .map((l) => ({ k: String(l.k || "").slice(0, 20), t: String(l.t || "A look").slice(0, 120), r: safeImg(l.r), s: String(l.s || "").slice(0, 8) }))
     .filter((l) => l.k && l.r);
   if (!looks.length) {
     view().innerHTML = `<section class="step"><h1>This link doesn't work</h1><p>Its looks have expired or can't be shown. Ask your friend to send a new one.</p></section>`;
@@ -1033,6 +1135,7 @@ function renderFriend(data) {
         <article class="card fvote" data-k="${h(l.k)}">
           <figure class="look"><img src="${h(l.r)}" alt="AI-generated try-on: ${h(l.t)}" loading="lazy" onerror="this.closest('figure').classList.add('gone')"><figcaption>AI-generated try-on · may differ from real fit</figcaption></figure>
           <h3>${h(l.t)}</h3>
+          ${l.s ? `<p class="size-line">Suggested size ${h(l.s)} <small>from the size chart, not the picture</small></p>` : ""}
           <div class="yesno" role="group" aria-label="Your vote on ${h(l.t)}">
             <button class="btn" data-v="1" aria-pressed="false">👍 Keep it</button>
             <button class="btn" data-v="-1" aria-pressed="false">👎 Skip it</button>

@@ -132,6 +132,19 @@ try {
     return { ...(await axe("decide")), focusKeptOn: focused };
   });
 
+  await step("a11y: decide view with a size verdict", async () => {
+    // Pieces added by link have no chart; add one shop-style chart to the current piece.
+    await page.evaluate(() => {
+      for (const r of window.__so.state().rail) Object.assign(r, { sizes: "S:96;M:104", sizeUnit: "cm", cut: "regular" });
+    });
+    await page.getByRole("button", { name: "Keep", exact: true }).click();
+    await page.locator("#fit-form").first().waitFor({ state: "attached" });
+    if (!(await page.locator("#fit-example").isVisible())) await page.locator(".fit-edit > summary").click();
+    await page.locator("#fit-example").click();
+    await page.getByText("Example numbers, not yours.").waitFor();
+    return axe("decide with size");
+  });
+
   await step("rail flags the refused piece", async () => {
     await page.goto(base + "#/rail");
     await page.getByText("This piece can't be tried on. Remove it or pick another.").waitFor();
