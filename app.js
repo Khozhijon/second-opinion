@@ -328,6 +328,9 @@ async function startTour() {
     .filter(Boolean)
     .map((i) => ({ key: rid(), source: "shop", shopId: i.id, title: i.title, thumb: i.image, price: i.price }));
   if (!rail.length) return go("/photo");
+  // Don't silently throw away a shopper's own photo or their friends' votes.
+  const own = state.rail.length && ((state.photo && !state.photo.model) || state.votes.length);
+  if (own && !window.confirm("This replaces your photo, rail and votes with the finished example. Continue?")) return go("/rail");
   Object.assign(state, { photo: { preview: m.src, imageId: null, expiresAt: null, nonce: rid(6), model: m.id }, rail, looks: {}, decisions: {}, votes: [] });
   save();
   go("/fit");
@@ -360,6 +363,7 @@ async function renderHome() {
       ${art}
       <ul class="hero-rail" aria-hidden="true">
         ${RAIL.map(([id, d, cls, votes]) => `<li><img src="assets/garments/${id}.jpg" alt=""><span class="pill ${cls}">${d}</span><small><span class="long">Friends </span>${votes}</small></li>`).join("")}
+        <li class="note">Example votes</li>
       </ul>
     </div>
   </section>
@@ -757,6 +761,9 @@ function renderFit() {
   for (const r of state.rail) {
     const l = state.looks[r.key];
     if (!l || l.status === "idle") startLook(r);
+    // The page was reloaded before the start was answered: send it again. The
+    // same client key means Clothsy treats it as the same try-on.
+    else if (l.status === "starting" && !starting.has(r.key)) startLook(r, l.attempt || 0);
   }
   loop = setInterval(pollAll, POLL_MS);
   ticker = setInterval(tickTimers, 100);
@@ -777,7 +784,7 @@ function drawFit() {
           ${adviceBox(l.advice)}
           ${l.advice?.step === "photo" ? `<a class="btn small" href="#/photo">Change photo</a>` : l.advice?.step === "rail" ? `<a class="btn small" href="#/rail">Change piece</a>` : l.advice?.step === "samples" ? `<a class="btn small" href="#/samples">See sample looks</a>` : `<button class="btn small" data-retry="${r.key}">Try again</button>`}`;
       } else {
-        const label = l.status === "starting" ? (l.queued ? "In the queue…" : "Starting…") : l.status === "pending" ? "Fitting…" : "Waiting…";
+        const label = l.status === "starting" ? (l.queued ? "Sending to the fitting room…" : "Starting…") : l.status === "pending" ? "Fitting…" : "Waiting…";
         body = `<div class="look placeholder working"><img src="${h(r.thumb)}" alt="" class="ghost-garment"><div class="shimmer"></div></div>
           <p class="time"><span class="spinner"></span> ${label} <span data-timer="${r.key}">${l.startedAt ? secs(Date.now() - l.startedAt) : "0.0"}</span> s</p>`;
       }
@@ -821,14 +828,28 @@ function tickTimers() {
   }
 }
 
+const starting = new Set(); // rail keys whose start request is on its way
+
+// A live run over a ready-made look must never lose the look that was there.
+function keepEarlier(key, look) {
+  if (!look.fallback || (look.status !== "error" && look.status !== "failed")) return false;
+  state.looks[key] = look.fallback;
+  toast(`${look.advice?.title || "The live run didn't finish"}. Keeping the look made earlier.`);
+  return true;
+}
+
 async function startLook(r, attempt = 0) {
-  const look = (state.looks[r.key] = { status: "starting", startedAt: Date.now(), attempt, queued: false });
+  const old = state.looks[r.key];
+  const fallback = old?.status === "success" ? old : old?.fallback;
+  const look = (state.looks[r.key] = { status: "starting", startedAt: Date.now(), attempt, queued: false, fallback });
+  starting.add(r.key);
   save();
   drawFit();
   if (attempt === 0 && r.source === "shop") {
     const made = madeFor(await samples(), state.photo.model, r.shopId);
     if (made) {
       Object.assign(look, { status: "success", resultUrl: made.result, ms: made.seconds * 1000, instant: true });
+      starting.delete(r.key);
       save();
       drawFit();
       return;
@@ -862,6 +883,8 @@ async function startLook(r, attempt = 0) {
     }
   }
   clearTimeout(queueHint);
+  starting.delete(r.key);
+  keepEarlier(r.key, look);
   save();
   drawFit();
   refreshHealth();
@@ -871,7 +894,7 @@ async function pollAll() {
   const pending = state.rail.map((r) => [r, state.looks[r.key]]).filter(([, l]) => l?.status === "pending" && l.id);
   if (!pending.length) return;
   let changed = false;
-  for (const [, l] of pending) {
+  for (const [r, l] of pending) {
     try {
       const t = await api.getTryOn(l.id);
       if (t.status === "success") {
@@ -891,6 +914,7 @@ async function pollAll() {
       }
       /* other errors: keep polling */
     }
+    if (keepEarlier(r.key, l)) changed = true;
   }
   if (changed) {
     save();
@@ -1242,7 +1266,7 @@ async function renderSamples() {
       ${data.items.length ? data.items.map((s) => `
         <figure class="card sample">
           <div class="pair"><img src="${h(s.garment)}" alt="Product: ${h(s.title)}" class="g"><img src="${h(s.result)}" alt="AI-generated try-on: ${h(s.title)}"></div>
-          <figcaption><strong>${h(s.title)}</strong><small>AI-generated · made in ${h(s.seconds)} s</small></figcaption>
+          <figcaption><strong>${h(s.title)}</strong><small>AI-generated · made in ${h(s.seconds)} s${s.note ? ` · ${h(s.note)}` : ""}</small></figcaption>
         </figure>`).join("") : `<p class="fine">Sample looks are being prepared.</p>`}
     </div>
     <div class="step-foot"><a class="btn primary" href="#/photo">Try your own →</a></div>
