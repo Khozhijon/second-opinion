@@ -2,7 +2,7 @@
 
 **Try your whole cart on with one photo, then ask a friend before you buy.**
 
-Second Opinion is a virtual fitting room built on the [Clothsy AI try-on API](https://clothsyai.fabricvton.com/docs/api). A shopper adds one photo and puts up to four pieces on a rail, from the built-in shop or from any store. They see every look side by side with a before/after slider and mark each piece Keep, Maybe or Skip. A private link lets a friend vote on the looks. The votes come back in a reply link, and nothing is stored on a server.
+Second Opinion is a virtual fitting room built on the [Clothsy AI try-on API](https://clothsyai.fabricvton.com/docs/api). A shopper adds one photo and puts up to four pieces on a rail, from the built-in shop or from any store. They see every look side by side with a before/after slider, get their size from the garment's measurements, and mark each piece Keep, Maybe or Skip. A private link lets a friend vote on the looks. The votes come back in a reply link, and nothing is stored on a server.
 
 Built for **HackTheFashion Global '26**, track **Try-On Commerce**.
 
@@ -14,6 +14,21 @@ Built for **HackTheFashion Global '26**, track **Try-On Commerce**.
 ## Why
 
 Online shoppers decide between pieces, not one item at a time, and they often ask someone before buying. Without a way to compare, they guess, or they buy several versions and send most of them back. [Coresight Research](https://coresight.com/research/the-true-cost-of-apparel-returns-alarming-return-rates-require-loss-minimization-solutions/) put the US online apparel return rate at 24.4% (year to March 2023). Second Opinion makes try-on a decision tool: compare the whole rail, get a second opinion, and skip the piece before checkout instead of returning it after.
+
+## Which size?
+
+A try-on shows style. It cannot show size, and size is the reason for returns that brands name most. So beside every look the app compares the garment's measurements with the shopper's (`public/lib/fit.js`, unit-tested):
+
+- the answer comes with the arithmetic, "Take M: 10 cm of room at the chest", and every other size beside it;
+- it says "between S and M", "even XS will be loose" or "not made in your size" when that is true;
+- no size chart means no size: nothing is guessed from a picture;
+- measurements stay in the browser, and a friend sees a suggested size only if the shopper ticks the box.
+
+The demo shop's charts are illustrative. A store passes its own with `data-sizes`.
+
+## New during the submission period (from 8 Dec 2026)
+
+First version 27–28 Nov, improved 7 Dec. Since submissions opened: size advice (above), pasting a friend's reply link, a clearer first screen, upload limits and a privacy-page correction. The commit history has the dates.
 
 ## How it uses the Clothsy API
 
@@ -58,11 +73,12 @@ CLOTHSY_API_KEY=clothsy_live_... npm start
 | `DAILY_CAP` | 25 | Live try-ons per UTC day for all visitors together |
 | `PROXY_HOPS` | 1 | Proxies in front of the server that append to `X-Forwarded-For` (Render: 1) |
 | `CREDIT_FLOOR` | 8 | Live try-ons pause at this many credits left |
+| `UPLOADS_PER_VISITOR` / `UPLOADS_DAILY` | 12 / 200 | Picture uploads per UTC day |
 
 ### Tests
 
 ```bash
-npm test                      # server, guard, error mapping (node:test)
+npm test                      # server, guard, error mapping, size advice (node:test)
 npx playwright install chromium   # once, for the two browser runs
 npm run dev & npm run qa      # whole shopper + friend flow in headless Chromium
 npm run qa:errors             # every error state + axe-core WCAG 2.1 AA scan of each view
@@ -98,14 +114,18 @@ The demo engine can show every error on purpose: a piece whose title contains "r
 <div data-second-opinion
      data-image="https://cdn.your-store.com/linen-shirt.jpg"
      data-title="Linen camp-collar shirt"
-     data-price="58"></div>
+     data-price="58"
+     data-sizes="S:98;M:104;L:112"
+     data-cut="regular"></div>
 ```
+
+`data-sizes` is optional: the garment's chest per size, or `chest/waist/hips` (`"S:96/80/100"`), in cm (`data-unit="in"` for inches). `data-cut` is `close`, `regular`, `outer` or `loose`.
 
 The button opens Second Opinion in a side panel over the product page, with that product already on the rail, so the shopper never leaves the store (`data-open="page"` makes it a plain link). The store page never holds a key and never calls Clothsy.
 
 ## Privacy
 
-Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once to Clothsy, which deletes them within 35 days. Result images live for 24 hours. The rail, looks and votes stay in this browser (local storage, dropped after 24 hours or on "Start over"), so a reply link opened in a new tab still finds them. Share links carry their data after the `#`, which browsers never send to a server. See [`public/privacy.html`](public/privacy.html).
+Photos are re-encoded in the browser (which removes EXIF/GPS) and uploaded once to Clothsy, which deletes them within 35 days. Result images live for 24 hours. Body measurements typed for size advice are never sent anywhere. The rail, looks and votes stay in this browser (local storage, dropped after 24 hours or on "Start over"), so a reply link opened in a new tab still finds them. Share links carry their data after the `#`, which browsers never send to a server. See [`public/privacy.html`](public/privacy.html).
 
 ## Credits
 
