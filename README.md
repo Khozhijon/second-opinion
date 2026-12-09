@@ -1,6 +1,6 @@
 # Second Opinion
 
-**Try your whole cart on with one photo, then ask a friend before you buy.**
+**Try up to four pieces on with one photo, then ask a friend before you buy.**
 
 Second Opinion is a virtual fitting room built on the [Clothsy AI try-on API](https://clothsyai.fabricvton.com/docs/api). A shopper adds one photo and puts up to four pieces on a rail, from the built-in shop or from any store. They see every look side by side with a before/after slider, get their size from the garment's measurements, and mark each piece Keep, Maybe or Skip. A private link lets a friend vote on the looks. The votes come back in a reply link, and nothing is stored on a server.
 
@@ -38,7 +38,7 @@ First version 27–28 Nov, improved on 7 Dec and up to the opening of submission
 | Upload once | The shopper photo goes to `images.upload` once, and the `img_…` id is reused for every piece on the rail. Shop garments and synthetic models are uploaded when the server starts; garment ids are cached for 23 h | `/api/photo`, `shopGarment()` |
 | Async + progress | `tryons.create` returns at once, and the browser polls `retrieve` every 2.5 s with a live timer and the final seconds per look | `/api/tryons`, `public/app.js` |
 | Idempotency | One key per shopper click (`photoNonce_itemKey_attempt`). Retries reuse it, so nothing starts or charges twice | `startLook()` |
-| Ready-made looks | Results the API has already made for a synthetic model and a shop piece are kept in the repo and shown at once, labelled "made earlier" with the time they took. They cost no credits, and "Run it live" makes a new one | `public/samples/`, `startLook()` |
+| Ready-made looks | Results the API has already made for a synthetic model and a shop piece are kept in the repo and shown at once, labelled "made earlier" with the time they took. They cost no credits, and "Re-make with AI" makes a new one | `public/samples/`, `startLook()` |
 | Rate limits | A FIFO pacer keeps starts at or under 12 a minute; status checks are cached, shared out between the looks being polled (about every 5 s each when four are running) and capped at 50 a minute for the whole server (Clothsy allows 60). The SDK honours `Retry-After` | `server/guard.js`, `lookStatus()` |
 | Errors | The error codes a shopper can cause or run into become plain advice with a next step ("use a full-length photo of just you", "save the image and upload it instead") | `server/advice.js` |
 | Product titles | The product name is always sent as `title` for better garment placement | `/api/tryons` |

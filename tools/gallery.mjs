@@ -60,7 +60,7 @@ await proof(
 await proof(
   fileURLToPath(new URL("../../video/cards/0-grid.png", import.meta.url)), { width: 1920, height: 1080 }, 1,
   ["model-a-embroidered-smock", "model-a-knit-cardigan", "model-a-block-print-tunic", "model-a-own-shirt"],
-  `<h1>Second Opinion</h1><p class="tag">Try the whole cart on. Then get a second opinion.</p>`,
+  `<h1>Second Opinion</h1><p class="tag">Try up to four pieces on. Then get a second opinion.</p>`,
   `<p class="foot">Product photo and the Clothsy AI try-on made from it · synthetic model, not a real person</p>`,
   `h1{font-size:92px} .tag{font-size:36px;color:#1d1a17;margin:6px 0 52px} .foot{margin-top:44px;font-size:24px} main{grid-template-columns:repeat(4,auto);gap:24px} img{width:222px;height:389px} figcaption{font-size:21px;max-width:444px;line-height:1.3} figure{align-self:start}`,
 );

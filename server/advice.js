@@ -34,7 +34,7 @@ const ADVICE = {
   },
   IMAGE_TOO_LARGE: {
     title: "That image is too large",
-    fix: "Use an image under 4 MB.",
+    fix: "Use an image under 6 MB.",
     step: "rail",
   },
   INVALID_IMAGE_ID: {

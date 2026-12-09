@@ -200,8 +200,8 @@ function go(route) {
 
 const STEPS = [
   ["/photo", "Photo"],
-  ["/rail", "Rail"],
-  ["/fit", "Fitting room"],
+  ["/rail", "Pick pieces"],
+  ["/fit", "Try on"],
   ["/decide", "Decide & ask"],
 ];
 
@@ -211,12 +211,12 @@ function route() {
   return { path, params: new URLSearchParams(query) };
 }
 
-const TITLES = { "/tour": "Fitting room", "/photo": "Your photo", "/rail": "Build your rail", "/fit": "Fitting room", "/decide": "Compare & decide", "/samples": "Sample looks" };
+const TITLES = { "/tour": "Fitting room", "/photo": "Your photo", "/rail": "Pick your pieces", "/fit": "Try on", "/decide": "Compare & decide", "/samples": "Sample looks" };
 
 async function render() {
   const { path, params } = route();
   const t = TITLES[path] || (path.startsWith("/friend/") ? "Your second opinion" : path.startsWith("/reply/") ? "Votes from a friend" : "");
-  document.title = t ? `${t} · Second Opinion` : "Second Opinion: try the whole cart on, then ask a friend";
+  document.title = t ? `${t} · Second Opinion` : "Second Opinion: try pieces on, then ask a friend";
   stopFittingLoop();
   renderSteps(path);
   const v = view();
@@ -282,6 +282,7 @@ async function refreshHealth() {
       el.className = "engine live";
     }
     leadWithTour();
+    if (location.hash.startsWith("#/fit") && state.rail.length && $("#fit-grid")) drawFit();
   } catch {
     el.textContent = "Waking the fitting room…";
     el.className = "engine waking";
@@ -351,8 +352,8 @@ async function renderHome() {
   <section class="hero">
     <div class="hero-copy">
       <p class="eyebrow">Virtual fitting room · powered by Clothsy AI</p>
-      <h1>Try the whole cart on.<br>Then get a second opinion.</h1>
-      <p class="lede">Online you guess, and wrong guesses go back. Add one photo, put up to four pieces on your rail, see every look side by side, check your size, and ask a friend before you pay.</p>
+      <h1>Try up to four pieces on.<br>Then get a second opinion.</h1>
+      <p class="lede">Online you guess, and wrong guesses go back. Add one photo, pick up to four pieces, see every look side by side, check your size, and ask a friend before you pay.</p>
       <div class="cta-row">
         <a class="btn primary" href="#/photo" id="cta-start">Start with one photo</a>
         ${items.length ? `<a class="btn ghost" href="#/tour" id="cta-tour">See finished looks, no photo</a>` : `<a class="btn ghost" href="store/">See it in a store</a>`}
@@ -363,7 +364,7 @@ async function renderHome() {
       ${art}
       <ul class="hero-rail" aria-hidden="true">
         ${RAIL.map(([id, d, cls, votes]) => `<li><img src="assets/garments/${id}.jpg" alt=""><span class="pill ${cls}">${d}</span><small><span class="long">Friends </span>${votes}</small></li>`).join("")}
-        <li class="note">Example votes</li>
+        <li class="note">Example votes from friends (not real)</li>
       </ul>
     </div>
   </section>
@@ -378,7 +379,7 @@ async function renderHome() {
   <section class="how-wrap">
     <ol class="how">
       <li><span>1</span><div><strong>One photo, once</strong><p>Uploaded a single time and reused for every piece, so each look starts fast.</p></div></li>
-      <li><span>2</span><div><strong>A rail, not a single item</strong><p>Pick up to four pieces from the shop, or paste any product image from any store.</p></div></li>
+      <li><span>2</span><div><strong>Four pieces, not a single item</strong><p>Pick up to four pieces from the shop, or paste any product image from any store.</p></div></li>
       <li><span>3</span><div><strong>Compare, size, decide</strong><p>Before-and-after for every look, and your size from the size chart. Keep, maybe or skip.</p></div></li>
       <li><span>4</span><div><strong>Ask a friend</strong><p>A private link with your looks. Their votes come back to you. Nothing is stored on our server.</p></div></li>
     </ol>
@@ -399,7 +400,7 @@ function renderPhoto(advice) {
   <section class="step">
     <header class="step-head">
       <h1>Your photo</h1>
-      <p>One clear, full-length photo of you. It is uploaded once and reused for every piece on your rail.</p>
+      <p>One clear, full-length photo of you. It is uploaded once and reused for every piece picked.</p>
     </header>
     ${adviceBox(advice)}
     <div class="photo-grid">
@@ -433,7 +434,7 @@ function renderPhoto(advice) {
     </div>
     <div class="step-foot">
       <a class="btn ghost" href="#/">Back</a>
-      <a class="btn primary ${hasPhoto() && !photoExpired() ? "" : "disabled"}" href="#/rail" id="next" ${hasPhoto() && !photoExpired() ? "" : 'aria-disabled="true"'}>Build your rail →</a>
+      <a class="btn primary ${hasPhoto() && !photoExpired() ? "" : "disabled"}" href="#/rail" id="next" ${hasPhoto() && !photoExpired() ? "" : 'aria-disabled="true"'}>Pick your pieces →</a>
     </div>
   </section>`;
 
@@ -481,9 +482,9 @@ async function usePhoto(file, m) {
     save();
     renderPhoto();
     refocus(model ? `[data-model="${model}"]` : "#next");
-    announce(`${model ? "Synthetic model" : "Photo"} ready. Next: build your rail.`);
+    announce(`${model ? "Synthetic model" : "Photo"} ready. Next: pick your pieces.`);
     $("#photo-status").innerHTML =
-      `<span class="ok">✓ Ready. Next: build your rail.</span><span class="tip">${model ? "Shop pieces marked ⚡ are ready at once on this model." : "Your photo can be used for 24 hours."}</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
+      `<span class="ok">✓ Ready. Next: pick your pieces.</span><span class="tip">${model ? "Shop pieces marked ⚡ are ready at once on this model." : "Your photo can be used for 24 hours."}</span>` + img.tips.map((t) => `<span class="tip">${h(t)}</span>`).join("");
   } catch (e) {
     status.innerHTML = adviceBox(e instanceof ApiError ? e.advice : { title: "That photo didn't work", fix: e.message });
   }
@@ -522,13 +523,13 @@ async function startFromParams(params) {
   if (own && !state.rail.some((r) => r.shopId === own.id) && state.rail.length < MAX_RAIL) {
     state.rail.push({ key: rid(), source: "shop", shopId: own.id, title: own.title, thumb: own.image, price: own.price });
     save();
-    toast("Added to your rail from the store.");
+    toast("Added from the store.");
   } else if (!own && g && /^https:\/\//.test(g) && !state.rail.some((r) => r.url === g) && state.rail.length < MAX_RAIL) {
     state.rail.push({ key: rid(), source: "url", url: g, title: (params.get("t") || "Product").slice(0, 120), thumb: g, price: Number(params.get("p")) || undefined, ...chart });
     save();
-    toast("Added to your rail from the store.");
+    toast("Added from the store.");
   } else if (g && state.rail.length >= MAX_RAIL && !state.rail.some((r) => r.url === g || (own && r.shopId === own.id))) {
-    toast(`Your rail is full. Remove a piece to add this one (${MAX_RAIL} at most).`);
+    toast(`Your four places are full. Remove a piece to add this one (${MAX_RAIL} at most).`);
   }
   go(hasPhoto() && !photoExpired() ? "/rail" : "/photo");
 }
@@ -543,7 +544,7 @@ async function renderRail(advice, focusSel) {
   view().innerHTML = `
   <section class="step">
     <header class="step-head">
-      <h1>Build your rail</h1>
+      <h1>Pick your pieces</h1>
       <p>Up to ${MAX_RAIL} pieces you're deciding between. Pick from the shop, or bring a product from any store.</p>
     </header>
     ${demoNote()}
@@ -561,7 +562,7 @@ async function renderRail(advice, focusSel) {
     </div>
     <div class="step-foot sticky">
       <a class="btn ghost" href="#/photo">← Photo</a>
-      <span class="count">${state.rail.length} of ${MAX_RAIL} on your rail</span>
+      <span class="count">${state.rail.length} of ${MAX_RAIL} picked</span>
       <a class="btn primary ${state.rail.length ? "" : "disabled"}" href="#/fit" ${state.rail.length ? "" : 'aria-disabled="true"'}>Try ${state.rail.length || ""} on →</a>
     </div>
 
@@ -571,7 +572,7 @@ async function renderRail(advice, focusSel) {
         <article class="product">
           <div class="pimg"><img src="${h(it.image)}" alt="${h(it.title)}" loading="lazy"></div>
           <div class="pmeta"><strong>${h(it.title)}</strong><span>${h(it.category)} · ${money(it.price)}</span>${madeFor(made, model?.id, it.id) ? `<span class="instant">⚡ Ready at once on ${h(model.label)}</span>` : ""}</div>
-          <button class="btn small ${inRail.has(it.id) ? "on" : ""}" data-shop="${h(it.id)}" ${!inRail.has(it.id) && full ? "disabled" : ""}>${inRail.has(it.id) ? "On your rail ✓" : "Add to rail"}</button>
+          <button class="btn small ${inRail.has(it.id) ? "on" : ""}" data-shop="${h(it.id)}" ${!inRail.has(it.id) && full ? "disabled" : ""}>${inRail.has(it.id) ? "Picked ✓" : "Add this piece"}</button>
         </article>`).join("") || `<p class="fine">The shop is empty right now. Add a product from any store below.</p>`}
     </div>
 
@@ -581,14 +582,14 @@ async function renderRail(advice, focusSel) {
         <h3>Paste a product image link</h3>
         <label>Image link <input name="url" type="url" required placeholder="https://store.example.com/images/dress.jpg" inputmode="url"></label>
         <label>What is it? <input name="title" required maxlength="120" placeholder="e.g. Linen midi dress"></label>
-        <button class="btn" ${full ? "disabled" : ""}>Add to rail</button>
+        <button class="btn" ${full ? "disabled" : ""}>Add this piece</button>
         <p class="fine">Right-click the product photo on a store page → "Copy image address". Single garments on a plain background work best.</p>
       </form>
       <form class="card" id="by-file">
         <h3>Upload a product photo</h3>
         <label>Photo <input name="file" type="file" accept="image/*" required></label>
         <label>What is it? <input name="title" required maxlength="120" placeholder="e.g. Wool overcoat"></label>
-        <button class="btn" ${full ? "disabled" : ""}>Add to rail</button>
+        <button class="btn" ${full ? "disabled" : ""}>Add this piece</button>
         <p class="fine">Only use product photos you have the right to use. No photos of other people.</p>
       </form>
     </div>
@@ -601,7 +602,7 @@ async function renderRail(advice, focusSel) {
       delete state.looks[key];
       delete state.decisions[key];
       save();
-      announce(`Removed. ${state.rail.length} of ${MAX_RAIL} on your rail.`);
+      announce(`Removed. ${state.rail.length} of ${MAX_RAIL} picked.`);
       renderRail(undefined, state.rail.length ? "[data-remove]" : "[data-shop]");
     }),
   );
@@ -623,7 +624,7 @@ async function renderRail(advice, focusSel) {
     if (!/^https:\/\//i.test(url)) return renderRail({ title: "That link won't work", fix: "The link must start with https://" });
     state.rail.push({ key: rid(), source: "url", url, title: String(f.get("title")).trim(), thumb: url });
     save();
-    announce(`Added. ${state.rail.length} of ${MAX_RAIL} on your rail.`);
+    announce(`Added. ${state.rail.length} of ${MAX_RAIL} picked.`);
     renderRail(undefined, "#by-url input[name=url]");
   });
   $("#by-file").addEventListener("submit", async (e) => {
@@ -638,7 +639,7 @@ async function renderRail(advice, focusSel) {
       const up = await api.uploadGarment(img.blob);
       state.rail.push({ key: rid(), source: "upload", imageId: up.imageId, title: String(f.get("title")).trim(), thumb: img.preview });
       save();
-      announce(`Added. ${state.rail.length} of ${MAX_RAIL} on your rail.`);
+      announce(`Added. ${state.rail.length} of ${MAX_RAIL} picked.`);
       renderRail(undefined, "#by-file input[name=file]");
     } catch (err) {
       renderRail(err instanceof ApiError ? err.advice : { title: "That photo didn't work", fix: err.message });
@@ -691,6 +692,7 @@ function fitPanel(r) {
   return `<div class="card fit-panel">
     <h2>Which size?</h2>
     <p class="fine">${h(r.title)}</p>
+    ${chart && f.example ? `<p class="fine"><strong>Using example measurements, not yours.</strong> Open "Change my measurements" to enter your own for a real size.</p>` : ""}
     ${chart ? `<p class="fit-head" id="fit-head" tabindex="-1">${h(words.head)}</p><p class="fit-why">${h(words.detail)}</p>` : `<p class="fit-head">${h(words.head)}</p><p class="fit-why">${h(words.detail)}</p>`}
     ${typed ? `<p class="advice" role="alert">That chest number doesn't look right in ${unitName}. Check the unit.</p>` : ""}
     ${rows}
@@ -741,7 +743,7 @@ function stopFittingLoop() {
 }
 
 function renderFit() {
-  if (photoExpired()) return renderPhoto({ title: "Your photo has expired", fix: "Photos are kept for 24 hours. Add it again and your rail will still be here." });
+  if (photoExpired()) return renderPhoto({ title: "Your photo has expired", fix: "Photos are kept for 24 hours. Add it again and your pieces will still be here." });
   view().innerHTML = `
   <section class="step">
     <header class="step-head">
@@ -751,7 +753,7 @@ function renderFit() {
     ${demoNote()}
     <div class="fit-grid" id="fit-grid"></div>
     <div class="step-foot sticky">
-      <a class="btn ghost" href="#/rail">← Rail</a>
+      <a class="btn ghost" href="#/rail">← Pick pieces</a>
       <span class="count" id="fit-count"></span>
       <a class="btn primary disabled" href="#/decide" id="to-decide" aria-disabled="true">Compare &amp; decide →</a>
     </div>
@@ -778,7 +780,7 @@ function drawFit() {
       let body;
       if (l.status === "success") {
         body = `<figure class="look"><img src="${h(absoluteUrl(l.resultUrl))}" alt="${LOOK()} of you wearing the ${h(r.title)}" loading="lazy"><figcaption>${lookLabel(l)}</figcaption></figure>
-          ${l.instant ? `<p class="time done">Ready at once · ${madeIn(l)}</p>${health?.live ? `<button class="btn small ghost" data-retry="${r.key}">Run it live</button>` : ""}` : `<p class="time done">Ready in ${secs(l.ms)} s</p>`}${sizeShort(r) ? `<p class="size-line">${h(sizeShort(r))}</p>` : ""}`;
+          ${l.instant ? `<p class="time done">Pre-made look (the live version took ${secs(l.ms)} s)</p>${health?.live ? `<button class="btn small ghost" data-retry="${r.key}">Re-make with AI</button>` : ""}` : `<p class="time done">Ready in ${secs(l.ms)} s</p>`}${sizeShort(r) ? `<p class="size-line">${h(sizeShort(r))}</p>` : ""}`;
       } else if (l.status === "failed" || l.status === "error") {
         body = `<div class="look placeholder"><img src="${h(r.thumb)}" alt="" class="ghost-garment"></div>
           ${adviceBox(l.advice)}
@@ -944,7 +946,7 @@ function voteTally(key) {
     if (!it) continue;
     if (it.v > 0) up++;
     if (it.v < 0) down++;
-    for (const t of it.tags || []) tags[t] = (tags[t] || 0) + 1;
+    for (const t of Array.isArray(it.tags) ? it.tags : []) tags[t] = (tags[t] || 0) + 1;
   }
   for (const v of state.votes) if (v.note) notes.push(`${v.from || "Friend"}: ${v.note}`);
   return { up, down, tags, notes };
@@ -1121,7 +1123,7 @@ function renderDecide() {
     });
   });
   $("#restart").addEventListener("click", () => {
-    if (!confirm("Start over? Your photo, rail, looks and votes will be cleared from this browser.")) return;
+    if (!confirm("Start over? Your photo, pieces, looks and votes will be cleared from this browser.")) return;
     state = blank();
     forget();
     go("/");
@@ -1241,11 +1243,11 @@ function renderReply(data) {
   <section class="step">
     <header class="step-head"><h1>${h(p.from || "Your friend")}'s votes</h1>
     <p>To see these next to your looks, copy this page's address and paste it under “Got a reply link?” on your Compare page.</p></header>
-    <ul class="all-looks" aria-label="Votes">${Object.entries(p.items).slice(0, MAX_RAIL).map(([k, v]) => {
+    <ul class="all-looks" aria-label="Votes">${Object.entries(p.items).filter(([, v]) => v && typeof v === "object").slice(0, MAX_RAIL).map(([k, v]) => {
       const img = safeImg(p.imgs?.[k]);
       return `<li class="card">
         ${img ? `<figure class="look"><img src="${h(img)}" alt="${LOOK()}: ${h(p.titles?.[k] || "a look")}" onerror="this.closest('figure').classList.add('gone')"><figcaption>${LOOK()}</figcaption></figure>` : ""}
-        <p>${v.v > 0 ? "👍 Keep it" : v.v < 0 ? "👎 Skip it" : "No vote"} · <strong>${h(p.titles?.[k] || "A look")}</strong>${v.tags?.length ? ` (${v.tags.map(h).join(", ")})` : ""}</p>
+        <p>${v.v > 0 ? "👍 Keep it" : v.v < 0 ? "👎 Skip it" : "No vote"} · <strong>${h(p.titles?.[k] || "A look")}</strong>${Array.isArray(v.tags) && v.tags.length ? ` (${v.tags.map(h).join(", ")})` : ""}</p>
       </li>`;
     }).join("")}</ul>
     ${p.note ? `<div class="card"><p>“${h(p.note)}”</p></div>` : ""}

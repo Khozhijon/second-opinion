@@ -65,12 +65,12 @@ try {
       // Synthetic model: no real person, so no consent box is needed.
       await page.getByRole("button", { name: /Use Model A/ }).click();
     }
-    await page.getByText(/Ready\. Next: build your rail/).waitFor({ timeout: 20000 });
+    await page.getByText(/Ready\. Next: pick your pieces/).waitFor({ timeout: 20000 });
     await snap("02-photo");
   });
 
   await step("rail: add three shop pieces", async () => {
-    await page.getByRole("link", { name: /Build your rail/ }).click();
+    await page.getByRole("link", { name: /Pick your pieces/ }).click();
     await page.locator("#by-url").waitFor();
     const shopButtons = await page.locator("[data-shop]").count();
     const n = 3;
@@ -211,7 +211,7 @@ try {
     t.on("request", (r) => /\/api\/(tryons|model|photo)/.test(r.url()) && calls++);
     await t.goto(base + "#/tour");
     await t.waitForFunction(() => /4 of 4 ready/.test(document.querySelector("#fit-count")?.textContent || ""), null, { timeout: 15000 });
-    await t.getByText(/Ready at once · made earlier/).first().waitFor();
+    await t.getByText(/Pre-made look \(the live version took/).first().waitFor();
     await t.getByRole("link", { name: /Compare & decide/ }).click();
     await t.getByRole("button", { name: "Share my looks" }).click();
     const link = await t.locator("#ask-out input").inputValue();
@@ -277,7 +277,7 @@ try {
     if (!/#\/start\?g=https/.test(href)) throw new Error(`bad href ${href}`);
     await btn.click();
     const panel = page.frameLocator("dialog.so-panel iframe");
-    await panel.getByRole("heading", { name: /Your photo|Build your rail/ }).waitFor();
+    await panel.getByRole("heading", { name: /Your photo|Pick your pieces/ }).waitFor();
     if (!page.url().includes("/store/")) throw new Error("the shopper left the store page");
     if (shots) await page.screenshot({ path: join(shots, "09-store.png") });
     await page.getByRole("button", { name: "Close the fitting room" }).click();

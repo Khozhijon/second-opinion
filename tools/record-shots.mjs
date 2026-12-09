@@ -131,7 +131,7 @@ const ready = (page) => page.waitForFunction(() => !/Connecting/.test(document.q
 const pickModelA = async (page, move) => {
   const button = page.getByRole("button", { name: /Use Model A/ });
   move ? await glide(page, button) : await button.click();
-  await page.getByText(/Ready\. Next: build your rail/).waitFor({ timeout: 90000 });
+  await page.getByText(/Ready\. Next: pick your pieces/).waitFor({ timeout: 90000 });
 };
 
 // ------------------------------------------------------------------ error ----
@@ -189,7 +189,7 @@ if (wants("main")) {
   d.mark("2-photo", "end");
 
   d.mark("3-rail", "start");
-  await glide(p, p.getByRole("link", { name: /Build your rail/ }));
+  await glide(p, p.getByRole("link", { name: /Pick your pieces/ }));
   await p.locator("[data-shop]").first().waitFor();
   await sleep(1200);
   for (const id of ["knit-cardigan", "v-neck-tee", "block-print-tunic"]) {
@@ -353,7 +353,7 @@ if (wants("store")) {
   await product.scrollIntoViewIfNeeded();
   await glide(p, product.getByRole("link", { name: /Try it on/ }));
   const panel = p.frameLocator("dialog.so-panel iframe");
-  await panel.getByRole("heading", { name: "Build your rail" }).waitFor();
+  await panel.getByRole("heading", { name: "Pick your pieces" }).waitFor();
   await sleep(1500);
   await glideInPanel(p, panel.getByRole("link", { name: /Try 1 on/ }));
   await panel.locator(".fit-card .time.done").waitFor();
@@ -383,7 +383,7 @@ const card = async (name, html) => {
   </style></head><body><div class="w">${html}</div>${draft ? '<div class="draft">DRAFT · stand-in engine · not real try-ons</div>' : ""}</body></html>`);
   await cp.screenshot({ path: join(CARDS, `${name}.png`) });
 };
-await card("0-title", `<h1>Second Opinion</h1><h2>Try the whole cart on. Then get a second opinion.</h2><p>Built on the Clothsy AI try-on API · HackTheFashion Global '26</p>`);
+await card("0-title", `<h1>Second Opinion</h1><h2>Try up to four pieces on. Then get a second opinion.</h2><p>Built on the Clothsy AI try-on API · HackTheFashion Global '26</p>`);
 await card("9-end", `<h1>Second Opinion</h1>
   <p class="u">khozhijon.github.io/second-opinion</p><p class="u">github.com/Khozhijon/second-opinion</p><br>
   <p>Measured on the live Clothsy API: ${total.ok} of ${total.tried} looks finished, ${total.min}–${total.max} s each</p><br>
@@ -393,7 +393,7 @@ await card("9-end", `<h1>Second Opinion</h1>
 await cp.setContent(`<html><body style="margin:0;background:transparent;width:${W}px;height:${H}px">
   <div id="band" style="position:absolute;left:0;right:0;bottom:0;padding:44px 96px 52px;background:linear-gradient(to top,rgba(29,26,23,.88),rgba(29,26,23,.72) 70%,rgba(29,26,23,0));color:#fff">
     <div style="font:700 76px/1.05 'Iowan Old Style',Palatino,Georgia,serif">Second Opinion</div>
-    <div style="font:400 40px/1.3 'Iowan Old Style',Palatino,Georgia,serif;margin-top:10px">Try the whole cart on. Then get a second opinion.</div>
+    <div style="font:400 40px/1.3 'Iowan Old Style',Palatino,Georgia,serif;margin-top:10px">Try up to four pieces on. Then get a second opinion.</div>
     <div style="font:500 24px/1.4 -apple-system,system-ui,sans-serif;opacity:.85;margin-top:14px">Built on the Clothsy AI try-on API · HackTheFashion Global '26</div>
   </div>${draft ? '<div style="position:fixed;right:16px;bottom:16px;background:#c2410c;color:#fff;font:700 15px/1 system-ui,sans-serif;letter-spacing:.04em;padding:10px 14px;border-radius:8px">DRAFT · stand-in engine · not real try-ons</div>' : ""}</body></html>`);
 await cp.screenshot({ path: join(CARDS, "0-lower.png"), omitBackground: true });

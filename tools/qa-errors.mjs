@@ -55,7 +55,7 @@ async function axe(label) {
 async function useModelA() {
   await page.goto(base + "#/photo");
   await page.getByRole("button", { name: /Use Model A/ }).click();
-  await page.getByText(/Ready\. Next: build your rail/).waitFor({ timeout: 20000 });
+  await page.getByText(/Ready\. Next: pick your pieces/).waitFor({ timeout: 20000 });
 }
 
 async function railWith(items) {
@@ -200,7 +200,7 @@ try {
       route.fulfill({ status: 429, json: { error: { code: "VISITOR_LIMIT", title: "That's today's try-ons for this device", fix: "Try tomorrow.", step: "samples" } } }));
     await t.goto(base + "#/tour");
     await count("4 of 4 ready");
-    await t.getByRole("button", { name: "Run it live" }).first().click();
+    await t.getByRole("button", { name: "Re-make with AI" }).first().click();
     await t.getByText(/Keeping the look made earlier/).waitFor();
     await count("4 of 4 ready");
     await t.unroute("**/api/tryons");
